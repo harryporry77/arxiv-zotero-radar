@@ -1,39 +1,42 @@
-"""JSON 输出端。
-
-第一周的唯一出口。它的价值不只是「有个文件能看」，而是：
-下游的 dedup / score / zotero 全都能拿这个 JSON 当 fixture 离线开发，
-不用每次都真去戳 arXiv。
-
-输出布局：
-    data/runs/2026-11-28T141530Z.json   ← 每次运行一份，带时间戳
-    data/latest.json                    ← 软链接式的「最新一份」，方便脚本直接吃
-"""
+"""Write immutable run reports and atomically replace the latest reports."""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 from ..models import Paper
 
 
-def write_json(papers: list[Paper], data_dir: Path) -> Path:
-    """把论文列表写成带时间戳的 JSON，并更新 latest.json。返回本次文件路径。"""
+def _replace_text(path: Path, content: str) -> None:
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        handle.write(content)
+    temporary.replace(path)
+
+
+def write_reports(payload: dict, data_dir: Path, *, markdown: str | None = None) -> Path:
+    """Write a unique JSON snapshot, an optional paired brief, and latest copies."""
+    now = datetime.now(UTC)
+    payload = {"generated_at": now.isoformat(timespec="seconds"), **payload}
+    json_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     runs_dir = data_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
+    path = runs_dir / f"{now:%Y-%m-%dT%H%M%S}-{uuid4().hex}Z.json"
 
-    now = datetime.now(UTC)
-    path = runs_dir / f"{now:%Y-%m-%dT%H%M%SZ}.json"
-
-    payload = {
-        "generated_at": now.isoformat(timespec="seconds"),
-        "count": len(papers),
-        "papers": [p.to_dict() for p in papers],
-    }
-    # ensure_ascii=False 让中文摘要可读；indent=2 让 diff 好看（很重要的隐性价值）
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-
-    path.write_text(text, encoding="utf-8")
-    (data_dir / "latest.json").write_text(text, encoding="utf-8")
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(json_text)
+    if markdown is not None:
+        with path.with_suffix(".md").open("x", encoding="utf-8") as handle:
+            handle.write(markdown)
+        _replace_text(data_dir / "latest.md", markdown)
+    _replace_text(data_dir / "latest.json", json_text)
     return path
+
+
+def write_json(papers: list[Paper], data_dir: Path) -> Path:
+    """Preserve the fetch command's JSON shape."""
+    return write_reports({"count": len(papers), "papers": [p.to_dict() for p in papers]}, data_dir)

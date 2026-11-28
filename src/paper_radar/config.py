@@ -1,21 +1,24 @@
-"""读 config.toml。
-
-设计取舍：
-- Python 3.11+ 的标准库自带 tomllib，所以不需要 tomli/python-dotenv 这类依赖。
-- 这一周不引入 pydantic。原因：配置项少、形状稳定，多一个依赖就多一个
-  让别人 `pip install` 时翻车的理由。等配置真的变复杂了再换。
-- 数据结构用 dataclass。好处是 IDE 有补全、拼错字段能早发现，
-  比传 dict 到处 `cfg["sources"]["arxiv"]["max_results"]` 强得多。
-"""
+"""Load the public TOML defaults and optional private overrides."""
 
 from __future__ import annotations
 
+import math
+import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING, get_type_hints
+from urllib.parse import urlsplit
+
+from .scoring import ScoringConfig
+from .sinks.zotero import ZoteroConfig
+
+if TYPE_CHECKING:
+    from .fetch.crossref import CrossrefConfig
+    from .fetch.openalex import OpenAlexConfig
 
 
-# ---------------------------------------------------------------- 各段配置
 @dataclass(slots=True)
 class ArxivConfig:
     enabled: bool = True
@@ -36,7 +39,7 @@ class LLMConfig:
     provider: str = "ecnu"
     model: str = "ecnu-max"
     api_key_env: str = "ECNU_API_KEY"
-    base_url: str = ""
+    base_url: str = "https://chat.ecnu.edu.cn/open/api/v1"
 
 
 @dataclass(slots=True)
@@ -50,63 +53,134 @@ class Config:
     arxiv: ArxivConfig = field(default_factory=ArxivConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
-    # 项目根目录，用来把 data_dir 这类相对路径解释成绝对路径
     root: Path = field(default_factory=Path.cwd)
+    openalex: OpenAlexConfig | None = None
+    crossref: CrossrefConfig | None = None
+    openalex_key_env: str = "OPENALEX_API_KEY"
+    scoring: ScoringConfig = field(default_factory=ScoringConfig)
+    zotero: ZoteroConfig = field(default_factory=ZoteroConfig)
 
     def resolve_data_dir(self) -> Path:
-        p = Path(self.project.data_dir)
-        return p if p.is_absolute() else self.root / p
+        return self.root / self.project.data_dir
 
 
-# ---------------------------------------------------------------- 读取
 def _section(raw: dict, *keys: str) -> dict:
-    """安全地取嵌套 dict，缺了就返回空 dict，由 dataclass 兜默认值。"""
     node = raw
-    for k in keys:
-        node = node.get(k, {})
+    for key in keys:
+        node = node.get(key, {})
         if not isinstance(node, dict):
-            return {}
-    return node
+            raise ValueError(f"{'.'.join(keys)} 必须是 TOML 表")
+    return dict(node)
+
+
+def _value(value, annotation, label):
+    if annotation == date | None:
+        if isinstance(value, str):
+            try:
+                value = date.fromisoformat(value)
+            except ValueError:
+                raise ValueError(f"{label} 需要 YYYY-MM-DD 日期") from None
+        valid = type(value) is date
+    elif annotation == list[str]:
+        valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
+    elif annotation is float:
+        valid = type(value) in (float, int) and math.isfinite(value)
+    elif annotation in (bool, int, str):
+        valid = type(value) is annotation
+    else:
+        valid = isinstance(value, str)  # ZoteroConfig validates the allowed PDF modes.
+    if not valid:
+        raise ValueError(f"{label} 的类型无效")
+    return value
+
+
+def _options(cls, options, label, *, exclude=()):
+    return {
+        key: _value(options[key], annotation, f"{label}.{key}")
+        for key, annotation in get_type_hints(cls).items()
+        if key in options and key not in exclude
+    }
+
+
+def _env_name(value, label):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+        raise ValueError(f"{label} 需要环境变量名")
+    return value
+
+
+def _source(cls, raw, name, page_limit):
+    label = f"sources.{name}"
+    values = _section(raw, "sources", name)
+    enabled = _value(values.get("enabled", False), bool, f"{label}.enabled")
+    source = cls(**_options(cls, values, label, exclude=("api_key",)))
+    if source.max_results < 1 or not 1 <= source.page_size <= page_limit:
+        raise ValueError(f"{label} 的 max_results 或 page_size 超出范围")
+    if source.timeout <= 0 or not 0 <= source.retries <= 5:
+        raise ValueError(f"{label} 的 timeout 或 retries 超出范围")
+    if source.from_date and source.to_date and source.from_date > source.to_date:
+        raise ValueError(f"{label}.from_date 必须小于或等于 to_date")
+    return source if enabled else None
 
 
 def load_config(path: Path | str | None = None) -> Config:
-    """加载配置。
+    """Load config.local.toml over config.toml, or read a single explicit file."""
+    # The fetch package imports arxiv, which uses Config and SearchConfig.
+    from .fetch.crossref import CrossrefConfig
+    from .fetch.openalex import OpenAlexConfig
 
-    优先级：config.local.toml > config.toml > 代码里的默认值。
-    找不到文件不报错，全部走默认值 —— 这样别人 clone 下来直接就能跑。
-    """
     root = Path.cwd()
     if path is not None:
-        p = Path(path)
-        if not p.exists():
-            raise FileNotFoundError(f"配置文件不存在: {p}")
-        root = p.parent
-        files = [p]
+        explicit = Path(path)
+        root, files = explicit.parent, [explicit]
     else:
-        files = [f for f in (root / "config.toml", root / "config.local.toml") if f.exists()]
+        files = [file for name in ("config.toml", "config.local.toml")
+                 if (file := root / name).exists()]
 
     raw: dict = {}
-    for f in files:  # 后读的覆盖先读的
-        with f.open("rb") as fh:
-            _deep_update(raw, tomllib.load(fh))
+    for file in files:
+        with file.open("rb") as handle:
+            _deep_update(raw, tomllib.load(handle))
 
-    proj = _section(raw, "project")
-    arx = _section(raw, "sources", "arxiv")
-    sear = _section(raw, "search")
-    llm = _section(raw, "llm")
+    project = ProjectConfig(**_options(ProjectConfig, _section(raw, "project"), "project"))
+    arxiv = ArxivConfig(**_options(ArxivConfig, _section(raw, "sources", "arxiv"), "sources.arxiv"))
+    search = SearchConfig(**_options(SearchConfig, _section(raw, "search"), "search"))
+    llm = LLMConfig(**_options(LLMConfig, _section(raw, "llm"), "llm"))
+    _env_name(llm.api_key_env, "llm.api_key_env")
+    arxiv_url = urlsplit(arxiv.base_url)
+    if (arxiv_url.scheme not in {"http", "https"} or not arxiv_url.hostname
+            or arxiv_url.username is not None or arxiv_url.query or arxiv_url.fragment):
+        raise ValueError("sources.arxiv.base_url 需要 HTTP(S) URL")
+    if arxiv.max_results < 1 or arxiv.min_interval_sec < 0:
+        raise ValueError("sources.arxiv 的 max_results 或 min_interval_sec 超出范围")
+    if not 0 <= search.lookback_days <= 36500 or (arxiv.enabled and not search.categories):
+        raise ValueError("检查 search.categories 和 search.lookback_days")
+    if not project.data_dir.strip() or not llm.model.strip():
+        raise ValueError("project.data_dir 和 llm.model 不能为空")
 
+    scoring = ScoringConfig(
+        model=llm.model,
+        endpoint=llm.base_url or ScoringConfig().endpoint,
+        **_options(ScoringConfig, _section(raw, "scoring"), "scoring",
+                   exclude=("api_key", "model", "endpoint")),
+    )
+    zotero = ZoteroConfig(
+        **_options(ZoteroConfig, _section(raw, "zotero"), "zotero", exclude=("local_key",)),
+    )
     return Config(
-        project=ProjectConfig(**{k: v for k, v in proj.items() if k in ProjectConfig.__slots__}),
-        arxiv=ArxivConfig(**{k: v for k, v in arx.items() if k in ArxivConfig.__slots__}),
-        search=SearchConfig(**{k: v for k, v in sear.items() if k in SearchConfig.__slots__}),
-        llm=LLMConfig(**{k: v for k, v in llm.items() if k in LLMConfig.__slots__}),
-        root=root,
+        project=project, arxiv=arxiv, search=search, llm=llm, root=root,
+        openalex=_source(OpenAlexConfig, raw, "openalex", 100),
+        crossref=_source(CrossrefConfig, raw, "crossref", 1000),
+        openalex_key_env=_env_name(
+            _section(raw, "sources", "openalex").get("api_key_env", "OPENALEX_API_KEY"),
+            "sources.openalex.api_key_env",
+        ),
+        scoring=scoring, zotero=zotero,
     )
 
 
 def _deep_update(base: dict, patch: dict) -> None:
-    for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(base.get(k), dict):
-            _deep_update(base[k], v)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _deep_update(base[key], value)
         else:
-            base[k] = v
+            base[key] = value

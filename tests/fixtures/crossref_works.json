@@ -1,0 +1,27 @@
+{
+  "status": "ok",
+  "message-type": "work-list",
+  "message": {
+    "next-cursor": "opaque+=",
+    "items": [
+      {
+        "DOI": "10.5555/speech",
+        "title": ["Streaming Speech Enhancement with Synthetic Audio"],
+        "abstract": "<jats:p>First &amp; second.</jats:p><jats:p>Third <jats:italic>word</jats:italic>.</jats:p>",
+        "author": [{"given": "Ada", "family": "Example", "affiliation": [{"name": "Example Lab"}]}],
+        "published": {"date-parts": [[2026, 11]]},
+        "indexed": {"date-time": "2026-11-23T11:12:13Z"},
+        "link": [
+          {"URL": "https://example.org/html", "content-type": "text/html"},
+          {"URL": "https://example.org/full", "content-type": "application/pdf"}
+        ]
+      },
+      {
+        "DOI": "10.48550/ARXIV.2611.12346",
+        "title": ["A Second Synthetic Audio Research Example"],
+        "issued": {"date-parts": [[2026]]},
+        "link": [{"URL": "https://example.org/landing", "content-type": "text/html"}]
+      }
+    ]
+  }
+}

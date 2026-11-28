@@ -22,6 +22,8 @@ from datetime import UTC, datetime, timedelta
 
 from ..config import Config, SearchConfig
 from ..models import Author, Paper
+from ..state.identity import normalize_arxiv_id, normalize_doi
+from .http import SourceError
 
 # Atom / arXiv 的命名空间。不带命名空间直接找 "entry" 是找不到的，这是新手最常踩的坑
 NS = {
@@ -86,7 +88,7 @@ def _text(node: ET.Element | None, path: str) -> str:
 def _entry_to_paper(entry: ET.Element) -> Paper:
     # <id> 形如 http://arxiv.org/abs/2401.12345v1，末段才是真正的 ID
     raw_id = _text(entry, "atom:id")
-    source_id = raw_id.rsplit("/", 1)[-1] if raw_id else ""
+    source_id = normalize_arxiv_id(raw_id, keep_version=True)
 
     authors = []
     for a in entry.findall("atom:author", NS):
@@ -116,18 +118,24 @@ def _entry_to_paper(entry: ET.Element) -> Paper:
         updated=_text(entry, "atom:updated"),
         url=raw_id,
         pdf_url=pdf_url,
+        doi=normalize_doi(_text(entry, "arxiv:doi")),
+        arxiv_id=normalize_arxiv_id(source_id),
     )
 
 
 def parse_feed(xml_text: str) -> list[Paper]:
     """把一段 Atom XML 变成 list[Paper]。不联网，纯函数。
 
-    注意：arXiv 查询出错时返回的不是空列表，而是一个 <entry> 里塞着错误信息的
-    <title>，所以这里只认真正带 id 的 entry。
+    arXiv API 错误条目使用指向 API 错误文档的 ID。
     """
     root = ET.fromstring(xml_text)
+    if root.tag != f"{{{NS['atom']}}}feed":
+        raise SourceError("arXiv returned a response without an Atom feed")
     papers = []
     for entry in root.findall("atom:entry", NS):
+        entry_id = _text(entry, "atom:id")
+        if "/api/errors" in entry_id:
+            raise SourceError(f"arXiv API error: {_text(entry, 'atom:summary')}")
         paper = _entry_to_paper(entry)
         if paper.source_id:
             papers.append(paper)

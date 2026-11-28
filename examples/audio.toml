@@ -1,0 +1,38 @@
+# Research interests and source queries are independent. No credentials belong here.
+[project]
+data_dir = "../data/audio"
+
+[sources.arxiv]
+enabled = true
+max_results = 200
+min_interval_sec = 3.0
+
+[search]
+categories = ["eess.AS", "cs.SD", "eess.SP"]
+lookback_days = 3
+
+[scoring]
+focus = "语音增强、噪声抑制、实时与流式处理、音频语言模型，以及能迁移到这些任务的表示学习和推理方法；请说明具体关联和证据不足之处"
+
+[llm]
+model = "ecnu-max"
+base_url = "https://chat.ecnu.edu.cn/open/api/v1"
+api_key_env = "ECNU_API_KEY"
+
+[sources.openalex]
+enabled = false
+query = "speech enhancement audio language models"
+max_results = 30
+page_size = 30
+api_key_env = "OPENALEX_API_KEY"
+
+[sources.crossref]
+enabled = false
+query = "speech enhancement audio language models"
+max_results = 30
+page_size = 30
+
+[zotero]
+base_url = "http://127.0.0.1:23119"
+library = "users/0"
+pdf_mode = "link"

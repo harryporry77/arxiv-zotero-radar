@@ -1,0 +1,28 @@
+{
+  "meta": {"count": 3, "next_cursor": "next=="},
+  "results": [
+    {
+      "id": "https://openalex.org/W123",
+      "doi": "https://doi.org/10.5555/SPEECH",
+      "display_name": "Streaming Speech Enhancement with Synthetic Audio",
+      "publication_date": "2026-11-22",
+      "updated_date": "2026-11-23T01:02:03",
+      "authorships": [
+        {"author": {"display_name": "Ada Example"}, "institutions": [{"display_name": "Example Lab"}]}
+      ],
+      "topics": [{"display_name": "Speech Enhancement"}],
+      "best_oa_location": {
+        "landing_page_url": "https://arxiv.org/abs/2611.12345v2",
+        "pdf_url": "https://arxiv.org/pdf/2611.12345v2"
+      },
+      "abstract_inverted_index": {"audio.": [3], "Test": [0, 2], "the": [1]}
+    },
+    {
+      "id": "https://openalex.org/W124",
+      "title": "An Example Without Any Full Text",
+      "abstract_inverted_index": null,
+      "best_oa_location": null,
+      "authorships": [null, {}]
+    }
+  ]
+}

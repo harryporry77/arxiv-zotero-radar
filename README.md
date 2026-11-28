@@ -1,91 +1,85 @@
 # arxiv-zotero-radar
 
-一个能**直接写进 Zotero** 的 arXiv / OpenAlex 论文雷达。
+[English](README.en.md)
 
-大多数 arXiv 日报工具止步于「生成一份 Markdown 让你自己看」。这个项目的目标是把最后一公里
-也走完：抓取 → 去重 → 三维打分 → 写进 Zotero（分类 + 标签 + PDF）→ 生成中文简报。
+可自定义研究兴趣的本地论文雷达：多源发现 → 去重 → 可选三维评分 → 中文简报 → Zotero 增量入库。默认提供语音增强和音频语言模型示例，核心流程不限定学科。
 
-> **状态：0.1.0-alpha / 第一周骨架。** 目前只实现了「arXiv 抓取 → JSON 输出」。
+**状态：alpha 开发中。** 下列功能已实现；真实 Zotero 写入、真实评分服务及 GitHub 托管 CI 仍需独立验收。当前不是稳定版发布声明。
 
----
+| 功能 | 当前范围 |
+| --- | --- |
+| arXiv、OpenAlex、Crossref | 可配置来源；arXiv 默认启用，另两源需显式启用 |
+| 去重与完成状态 | 标识优先、保守标题匹配；成功后才提交状态 |
+| 三维评分 | 相关性、方法可迁移性、新颖度；显式 `--score`，模型可选 |
+| JSON 与中文简报 | 离线可运行，保留未评分候选与处理错误 |
+| Zotero | 默认预览；显式执行才写入，模拟服务测试覆盖恢复流程 |
+| PDF | 默认创建链接附件；文件存储模式目前限定直接 arXiv PDF |
 
-## 为什么是它
+## 安装与离线演示
 
-| | arXiv 日报工具 | 文献管理器 | arxiv-zotero-radar |
-|---|---|---|---|
-| 自动抓取 | ✅ | ❌ | ✅ |
-| 跨源去重（arXiv / OpenAlex / Crossref） | ❌ | 部分 | ✅ |
-| 按你的研究方向打分 | 关键词 | ❌ | ✅ 三维打分 |
-| 直接入库 Zotero | ❌ | 手动 | ✅ |
-| 零成本（无付费 API） | — | — | ✅ |
+需要 Git、[uv](https://docs.astral.sh/uv/) 和 Python 3.11+。在 PowerShell 或 Bash 中执行：
 
----
-
-## 环境要求
-
-- Python **3.11+**（用到 `tomllib` 和 `dataclass(slots=True)`）
-- 零第三方运行时依赖 —— 第一周刻意的选择，见下方「设计取舍」
-
-## 安装
-
-```bash
+```sh
 git clone https://github.com/harryporry77/arxiv-zotero-radar.git
 cd arxiv-zotero-radar
-uv venv && uv pip install -e ".[dev]"
+uv venv
+uv pip install -e .
+uv run --no-project radar run --offline tests/fixtures/arxiv_sample.xml
 ```
 
-## 使用
+示例生成两篇论文的 JSON 与中文 Markdown，不调用模型或 Zotero。安装过程可能下载构建依赖。结果保存在 `data/runs/`，最新入口为 `data/latest.json` 和 `data/latest.md`。配对快照应使用 `runs/` 中同名的 JSON/Markdown；最新入口分别更新。
 
-```bash
-# 真抓一次（会向 arXiv 发一个请求，遵守 3 秒礼貌间隔）
-radar fetch
+联网运行 `uv run --no-project radar run`。原命令 `radar fetch` 仍可用于仅抓取 arXiv 并输出 JSON。
 
-# 输出在 data/runs/<时间戳>.json，同时更新 data/latest.json
+## 设置自己的研究兴趣
 
-# 用本地 XML 跑一遍解析逻辑，完全不联网（调试用）
-radar fetch --offline tests/fixtures/arxiv_sample.xml
+在 `config.local.toml` 中配置自然语言兴趣：
+
+```toml
+[scoring]
+focus = "语音增强、实时降噪和音频语言模型，关注可迁移的方法"
 ```
 
-配置在 `config.toml`。想放私密配置就新建 `config.local.toml`，它会覆盖同名项，并且不进 git。
+**兴趣用于评分；检索范围另行配置。** arXiv 使用 `search.categories` 和 `lookback_days`，OpenAlex/Crossref 使用各自的查询与日期。只改兴趣不会自动搜索另一个领域。完整示例见 [音频研究](examples/audio.toml) 和 [分子机器学习](examples/molecular-ml.toml)。
 
-## 开发
+用 `uv pip install -e .` 从仓库安装后（示例配置不在 wheel 内），在仓库根目录运行：
 
-```bash
-pytest        # 全部离线，不碰网络
-ruff check .
+```sh
+uv run --no-project radar --config examples/audio.toml run
 ```
 
----
+示例配置的输出路径相对于示例文件，最终写入仓库 `data/` 下各自的目录。默认读取 `config.toml` 并合并 `config.local.toml`；显式 `--config` 仅读取指定文件及代码默认值，路径相对于当前工作目录解析。
 
-## 设计取舍
+## 可选评分与 Zotero
 
-**为什么第一周一个依赖都不装？**
-一个开源项目最大的劝退点是 `pip install` 失败。arXiv 给的是 Atom XML，
-标准库的 `xml.etree.ElementTree` 够用；配置是 TOML，3.11 起标准库自带 `tomllib`；
-CLI 用 `argparse`。等某件事标准库真的做不动了（比如 HTTP 重试、并发），再引依赖。
+```sh
+# 配置 ECNU_API_KEY 后评分
+uv run --no-project radar run --score
 
-**为什么 `fetch/arxiv.py` 拆成 `build_query` / `parse_feed` / `fetch_arxiv` 三个函数？**
-解析和联网混在一起，改一行解析逻辑就得真去打一次 arXiv —— 测试慢、不稳定、还会被限速。
-现在 `parse_feed` 是纯函数，拿一段 XML 字符串就能测。
+# 读取本地 Zotero 并预览预计动作
+uv run --no-project radar run --score --zotero
 
-**为什么 `Paper` 只做数据、不含行为？**
-它是 3 个数据源和 3 个输出端之间的公共契约。源越多、出口越多，把它固定成
-一种形状的收益就越大：N×M 的适配问题退化成 N+M。
+# 配置授权后执行写入，并提交完成状态
+uv run --no-project radar run --score --zotero --apply
+```
 
-**为什么现在不写 Sink / Source 抽象基类？**
-只有一个实现的时候写 ABC 是投机，签名八成会猜错。等第三个实现出现、共性真的显现了再抽。
-（架构上确实要有 Source 和 Sink 这两个概念，但「概念存在」和「现在就写基类」是两件事。）
+评分支持 OpenAI 兼容的 Chat Completions 端点，默认示例模型为 `ecnu-max`。服务资格、可用性与免费额度取决于用户账户。OpenAlex 匿名访问有有限额度，当前客户端匿名模式只取单页；密钥使用 `OPENALEX_API_KEY`。
 
----
+Zotero 写入需要 Zotero 10+，当前须按[官方本地授权流程](https://www.zotero.org/support/dev/web_api/v3/local_api)取得可复用本地密钥并设置 `ZOTERO_LOCAL_API_KEY`；CLI 尚未集成授权向导。Web API 密钥与本地密钥不同。建议首先在专用测试库验证，预览不会修改库或完成状态。
 
-## 路线图
+无 `--score` 时，Zotero 流程将未评分候选列为待评估。`--apply` 也可用于仅生成报告的流程，表示提交完成状态与成功评分缓存。全部候选都会出现在报告中；默认不按评分档位隐藏论文。已标记的分析笔记目前保留，不自动更新。
 
-- [x] **第 1 周** — arXiv 抓取 → JSON，能跑能测
-- [ ] 第 2 周 — OpenAlex + Crossref 数据源；三层去重（ID / Zotero 库比对 / 标题指纹）
-- [ ] 第 3 周 — 三维 LLM 打分（本领域相关 / 方法可迁移 / 新颖度）
-- [ ] 第 4 周 — Zotero sink（本地 API 写入：分类 + 标签 + PDF）
-- [ ] 第 5 周 — 中文简报 + 主题聚类
+[使用手册与完整配置](docs/usage.md)说明退出码、失败重跑、状态作用域和当前限制。
 
-## 许可
+## 开发与质量
 
-MIT
+```sh
+uv pip install -e ".[dev]"
+uv run --no-project python -m pytest
+uv run --no-project ruff check .
+uv build
+```
+
+集成阶段已在 Windows Python 3.11/3.14 各通过 117 项测试，构建并验证了 wheel 安装后的离线入口。模型和 Zotero 测试使用模拟服务；本地结果不代表托管 CI 或真实桌面写入已通过。
+
+[贡献指南](CONTRIBUTING.md) · [使用手册](docs/usage.md) · [Alpha 验收](docs/alpha-acceptance.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.md) · [MIT 许可](LICENSE)

@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software in research, please cite it using this metadata."
+title: "arxiv-zotero-radar"
+abstract: "A configurable literature radar that discovers papers across arXiv, OpenAlex and Crossref, deduplicates them, optionally scores relevance, transferability and novelty, writes Chinese briefs, and organizes selected work in a local Zotero library."
+type: software
+authors:
+  - family-names: "Ma"
+    given-names: "Yujian"
+    alias: "harryporry77"
+repository-code: "https://github.com/harryporry77/arxiv-zotero-radar"
+url: "https://github.com/harryporry77/arxiv-zotero-radar"
+license: MIT
+keywords:
+  - arxiv
+  - zotero
+  - literature-review
+  - paper-radar
+  - speech-enhancement
+  - audio-language-models

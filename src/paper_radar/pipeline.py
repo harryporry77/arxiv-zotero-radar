@@ -1,0 +1,288 @@
+"""Coordinate discovery, scoring, reports, and optional Zotero synchronization."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from http.client import HTTPException
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from xml.etree.ElementTree import ParseError
+
+from .config import Config
+from .fetch import arxiv, crossref, openalex
+from .fetch.http import SourceError
+from .models import Paper
+from .scoring import ScoreResult, score_papers
+from .sinks.json_out import write_reports
+from .sinks.markdown_out import render_brief
+from .sinks.zotero import ZoteroClient, ZoteroError, ZoteroResult
+from .state import SeenState, deduplicate
+
+
+@dataclass(frozen=True)
+class RunResult:
+    path: Path
+    count: int
+    source_errors: dict[str, str]
+    pending: int
+    zotero_error: str
+
+
+def source_error(source: str, exc: Exception) -> str:
+    """Describe source failures without copying remote response text or URLs."""
+    if isinstance(exc, (SourceError, HTTPError)):
+        status = exc.status if isinstance(exc, SourceError) else exc.code
+        if status is not None:
+            return f"HTTP {status}。请检查服务状态、访问权限和请求配额后重试。"
+        if source == "openalex":
+            return "请求失败。请检查响应格式、API 密钥和分页配置后重试。"
+        return "服务返回无效响应。请检查查询条件后重试。"
+    if isinstance(exc, (ParseError, UnicodeError)):
+        return "输入格式无效。请检查 UTF-8 Atom XML。"
+    return "连接或读取失败。请检查文件、网络及服务状态后重试。"
+
+
+def discover(config: Config, offline: Path | None = None) -> tuple[list[Paper], dict[str, str]]:
+    """Return every original candidate and sanitized per-source errors."""
+    if offline is not None:
+        sources: dict[str, Callable[[], list[Paper]]] = {
+            "arxiv": lambda: arxiv.parse_feed(offline.read_text(encoding="utf-8")),
+        }
+    else:
+        sources = {}
+        if config.arxiv.enabled:
+            sources["arxiv"] = lambda: arxiv.fetch_arxiv(config)
+        alex = config.openalex
+        if alex is not None:
+            sources["openalex"] = lambda: openalex.fetch_openalex(
+                replace(alex, api_key=os.getenv(config.openalex_key_env, ""))
+            )
+        cross = config.crossref
+        if cross is not None:
+            sources["crossref"] = lambda: crossref.fetch_crossref(cross)
+    if not sources:
+        raise ValueError("请至少启用一个数据源，或使用 --offline")
+
+    papers, errors = [], {}
+    for name, fetch in sources.items():
+        try:
+            papers.extend(fetch())
+        except SourceError as exc:
+            errors[name] = source_error(name, exc)
+        except HTTPError as exc:
+            exc.close()
+            errors[name] = source_error(name, exc)
+        except URLError as exc:
+            errors[name] = source_error(name, exc)
+        except (OSError, HTTPException, ParseError, UnicodeError) as exc:
+            errors[name] = source_error(name, exc)
+    return papers, errors
+
+
+def workflow_state(
+    config: Config, *, offline: bool, score: bool, zotero_server_id: str = "",
+) -> SeenState:
+    """Build a credential-free state namespace for the requested workflow."""
+    scope = {"revision": 1, "offline": offline, "sinks": ["json", "markdown"]}
+    if not offline:
+        scope["arxiv"] = (
+            [asdict(config.arxiv), asdict(config.search)] if config.arxiv.enabled else None
+        )
+        scope["openalex"] = asdict(config.openalex) if config.openalex else None
+        scope["crossref"] = asdict(config.crossref) if config.crossref else None
+    if score:
+        scope["scoring"] = asdict(replace(config.scoring, api_key=None))
+    if zotero_server_id:
+        scope["zotero"] = {
+            "server_id": zotero_server_id,
+            **asdict(replace(config.zotero, local_key="")),
+        }
+    serialized = json.dumps(scope, sort_keys=True, default=str)
+    fingerprint = hashlib.sha256(serialized.encode()).hexdigest()
+    return SeenState(config.resolve_data_dir() / "state" / f"{fingerprint}.sqlite3")
+
+
+def _candidate_groups(
+    papers: list[Paper], state: SeenState | None,
+) -> tuple[dict[int, list[Paper]], list[Paper]]:
+    select = state.unseen if state is not None and state.path.exists() else deduplicate
+    representatives = {id(paper): [paper] for paper in select(papers)}
+    already_complete = []
+    if not representatives:
+        return representatives, papers
+    for index, paper in enumerate(papers):
+        if id(paper) in representatives:
+            continue
+        # Moving a duplicate to the front reveals its representative without changing
+        # the matching evidence, including title ambiguity with already seen identities.
+        reordered = select([paper, *papers[:index], *papers[index + 1:]])
+        reordered_ids = {id(candidate) for candidate in reordered}
+        replaced = representatives.keys() - reordered_ids
+        if len(replaced) == 1 and reordered_ids - representatives.keys() == {id(paper)}:
+            representatives[replaced.pop()].append(paper)
+        else:
+            already_complete.append(paper)
+    return representatives, already_complete
+
+
+def _sync(
+    client: ZoteroClient | None,
+    paper: Paper,
+    result: ScoreResult,
+    *,
+    apply: bool,
+    unavailable: str,
+) -> ZoteroResult:
+    if client is None:
+        return ZoteroResult("retryable", error=unavailable)
+    note = ""
+    if result.decision == "library_note":
+        lines = [paper.title, f"综合分：{result.composite:.2f} · {result.model}"]
+        for dimension, label in (
+            ("relevance", "相关性"), ("transferable", "方法可迁移性"), ("novelty", "新颖度"),
+        ):
+            lines.append(f"{label}：{getattr(result, dimension)} · {result.reasons[dimension]}")
+        note = "\n".join(lines)
+    return client.sync_paper(paper, apply=apply, classification=result.decision, note=note)
+
+
+def _connect_zotero(config: Config, *, apply: bool) -> tuple[ZoteroClient | None, str]:
+    key = os.getenv("ZOTERO_LOCAL_API_KEY", "") if apply else ""
+    if apply and not key:
+        return None, "请设置 ZOTERO_LOCAL_API_KEY 后重试"
+    try:
+        client = ZoteroClient(replace(config.zotero, local_key=key))
+    except ValueError:
+        return None, "请检查 ZOTERO_LOCAL_API_KEY 格式后重试"
+    try:
+        collections = client.read_collections()
+    except ZoteroError as exc:
+        return None, f"{exc}。请检查 Zotero 本地 API 和目标库后重试。"
+    collection_key = config.zotero.collection_key
+    if collection_key and not any(item["key"] == collection_key for item in collections):
+        return None, "目标 Zotero 收藏夹不存在。请检查 zotero.collection_key。"
+    return client, ""
+
+
+def run_pipeline(
+    config: Config,
+    *,
+    offline: Path | None = None,
+    score: bool = False,
+    zotero: bool = False,
+    apply: bool = False,
+) -> RunResult:
+    """Write reports for all candidates and commit completed identities on apply."""
+    papers, errors = discover(config, offline)
+    data_dir = config.resolve_data_dir()
+    destination, zotero_error = _connect_zotero(config, apply=apply) if zotero and papers else (
+        None, "",
+    )
+    state = None
+    if not zotero or destination is not None:
+        state = workflow_state(
+            config, offline=offline is not None, score=score,
+            zotero_server_id=destination.server_id if destination else "",
+        )
+    groups, already_complete = _candidate_groups(papers, state)
+    active = [members[0] for members in groups.values()]
+    model_key = os.getenv(config.llm.api_key_env, "").strip() if score else ""
+    scoring = replace(config.scoring, api_key=model_key)
+    scored = score_papers(
+        active, scoring, cache_dir=data_dir / "score-cache", write_cache=apply,
+    ) if score else [
+        ScoreResult(paper.source, paper.source_id, "unscored", detail="本次未请求评分")
+        for paper in active
+    ]
+    complete = []
+    reports = {
+        id(paper): {
+            "representative": [paper.source, paper.source_id],
+            "status": "already_complete",
+            "score": None,
+            "zotero": None,
+        }
+        for paper in already_complete
+    }
+    brief_results = {
+        id(paper): ScoreResult(paper.source, paper.source_id, "unscored",
+                              detail="此工作流已完成，本次未重复评分")
+        for paper in already_complete
+    }
+    brief_notes = []
+    pending = 0
+    labels = {
+        "reported": "已生成报告",
+        "score_pending": "等待评分",
+        "zotero_preview": "Zotero 预览",
+        "zotero_pending": "Zotero 待处理",
+        "zotero_complete": "Zotero 已完成",
+    }
+    position = {id(paper): index for index, paper in enumerate(papers, 1)}
+    for members, result in zip(groups.values(), scored, strict=True):
+        representative = members[0]
+        sync = None
+        status = "reported"
+        if score and result.status != "scored":
+            status = "score_pending"
+            if (
+                result.status == "unscored" and scoring.enabled and not model_key
+                and representative.abstract.strip()
+            ):
+                result = replace(result, detail=f"请设置 {config.llm.api_key_env} 后重试")
+        elif zotero and result.decision in {"library_note", "library_review", "review"}:
+            sync = _sync(destination, representative, result, apply=apply, unavailable=zotero_error)
+            if sync.completed:
+                status = "zotero_complete"
+            elif sync.status == "preview":
+                status = "zotero_preview"
+            else:
+                status = "zotero_pending"
+        if status in {"score_pending", "zotero_pending"}:
+            pending += 1
+        elif status in {"reported", "zotero_complete"}:
+            complete.extend(members)
+        for paper in members:
+            reports[id(paper)] = {
+                "representative": [representative.source, representative.source_id],
+                "status": status,
+                "score": {**asdict(result), "decision": result.decision},
+                "zotero": asdict(sync) if sync else None,
+            }
+            brief_results[id(paper)] = replace(
+                result, source=paper.source, source_id=paper.source_id,
+            )
+        actions = f"（{', '.join(sync.actions)}）" if sync and sync.actions else ""
+        detail = f" · {sync.error}" if sync and sync.error else ""
+        records = "、".join(str(position[id(paper)]) for paper in members)
+        brief_notes.append(f"- 报告记录 {records} · {labels[status]}{actions}{detail}")
+    if already_complete:
+        records = "、".join(str(position[id(paper)]) for paper in already_complete)
+        brief_notes.append(f"- 报告记录 {records} · 此工作流已完成")
+
+    brief = render_brief(papers, brief_results.values())
+    if errors:
+        brief += "\n## 数据源错误\n\n"
+        brief += "".join(f"- {name} · {message}\n" for name, message in errors.items())
+    if zotero_error:
+        brief += f"\n## Zotero 连接错误\n\n{zotero_error}\n"
+    if brief_notes:
+        brief += "\n## 处理状态\n\n" + "\n".join(brief_notes) + "\n"
+    path = write_reports({
+        "count": len(papers),
+        "papers": [paper.to_dict() for paper in papers],
+        "processing": [reports[id(paper)] for paper in papers],
+        "source_errors": errors,
+        "apply": apply,
+        "score_requested": score,
+        "zotero_requested": zotero,
+        "zotero_error": zotero_error,
+        "pending": pending,
+    }, data_dir, markdown=brief)
+    if state is not None:
+        state.mark_success(complete, dry_run=not apply)
+    return RunResult(path, len(papers), errors, pending, zotero_error)

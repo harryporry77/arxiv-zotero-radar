@@ -1,0 +1,38 @@
+# Non-audio example. Broad arXiv categories do not guarantee full field coverage.
+[project]
+data_dir = "../data/molecular-ml"
+
+[sources.arxiv]
+enabled = true
+max_results = 200
+min_interval_sec = 3.0
+
+[search]
+categories = ["cs.LG", "q-bio.BM", "physics.chem-ph"]
+lookback_days = 3
+
+[scoring]
+focus = "Graph neural networks for molecular property prediction, with emphasis on few-shot generalization and uncertainty estimation. Explain practical relevance and insufficient evidence."
+
+[llm]
+model = "ecnu-max"
+base_url = "https://chat.ecnu.edu.cn/open/api/v1"
+api_key_env = "ECNU_API_KEY"
+
+[sources.openalex]
+enabled = false
+query = "graph neural networks molecular property prediction"
+max_results = 30
+page_size = 30
+api_key_env = "OPENALEX_API_KEY"
+
+[sources.crossref]
+enabled = false
+query = "graph neural networks molecular property prediction"
+max_results = 30
+page_size = 30
+
+[zotero]
+base_url = "http://127.0.0.1:23119"
+library = "users/0"
+pdf_mode = "link"

@@ -48,6 +48,8 @@ class Paper:
     score_relevance: float | None = None
     score_transferable: float | None = None
     score_novelty: float | None = None
+    doi: str = ""
+    arxiv_id: str = ""
 
     # ---- 关键方法 ----
     def fingerprint(self) -> str:

@@ -5,23 +5,23 @@ build-backend = "hatchling.build"
 [project]
 name = "arxiv-zotero-radar"
 version = "0.1.0"
-description = "An arXiv/OpenAlex paper radar that writes straight into your Zotero library."
+description = "A configurable literature radar with multi-source discovery, optional scoring, briefs, and local Zotero integration."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
-authors = [{ name = "Harry", email = "" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Harry" }]
 keywords = ["arxiv", "zotero", "literature-review", "paper-radar", "research-tools"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-# 一周一只依赖都不要 —— 全部用标准库。见 README 的「为什么现在不装依赖」
 dependencies = []
 
 [project.optional-dependencies]
@@ -38,6 +38,24 @@ Homepage = "https://github.com/harryporry77/arxiv-zotero-radar"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/paper_radar"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/paper_radar",
+    "tests",
+    "docs",
+    "examples",
+    "config.toml",
+    "README.md",
+    "README.en.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "CITATION.cff",
+    "LICENSE",
+    "pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -20,13 +20,13 @@ max_results = 200
 min_interval_sec = 3.0
 
 # ---------- 检索条件 ----------
-# 第一周只支持一个 query；后面会升级成 [queries] 多组
+# arXiv 分类和 UTC 回溯窗口
 [search]
 categories = ["eess.AS", "cs.SD", "eess.SP"]
 # arXiv 查询语法：cat + any，days 是「看最近多少天」
 lookback_days = 3
 
-# ---------- LLM（本周不使用，先占位） ----------
+# ---------- 显式 --score 才使用模型 ----------
 [llm]
 provider = "ecnu"
 model = "ecnu-max"
@@ -34,6 +34,32 @@ model = "ecnu-max"
 api_key_env = "ECNU_API_KEY"
 base_url = "https://chat.ecnu.edu.cn/open/api/v1"
 
-# ---------- 输出端（本周只有 json） ----------
-[sinks.json]
-enabled = true
+[scoring]
+focus = "语音增强、音频语言模型及相关方法"
+transferable_weight = 0.8
+novelty_floor = 0.5
+
+# 使用 TOML 日期或引用的 YYYY-MM-DD；省略任一边界代表该方向不限日期。
+[sources.openalex]
+enabled = false
+query = "speech enhancement"
+# from_date = 2026-01-01
+# to_date = 2026-12-31
+max_results = 30
+page_size = 30
+api_key_env = "OPENALEX_API_KEY"
+
+[sources.crossref]
+enabled = false
+query = "speech enhancement"
+# from_date = 2026-01-01
+# to_date = 2026-12-31
+max_results = 30
+page_size = 30
+
+# --zotero 默认预览，配合 --apply 才同步。
+[zotero]
+base_url = "http://127.0.0.1:23119"
+library = "users/0"
+collection_key = ""
+pdf_mode = "link"

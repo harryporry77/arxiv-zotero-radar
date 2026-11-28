@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.14"]
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: false
+      - run: uv python install ${{ matrix.python }}
+      - run: uv venv
+      - run: uv pip install -e ".[dev]"
+      - run: uv run --no-project python -m pytest
+      - run: uv run --no-project ruff check .
+      - run: uv build --no-sources
+      - name: Install and smoke-test each distribution
+        run: |
+          foreach ($pattern in ('*.whl', '*.tar.gz')) {
+            $artifact = (Get-Item "dist/$pattern").FullName
+            uv run --isolated --no-project --with "$artifact" radar --help
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
