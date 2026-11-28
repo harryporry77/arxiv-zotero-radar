@@ -1,0 +1,39 @@
+# arxiv-zotero-radar 配置文件
+# 这个文件里**只放可以公开的东西**，不要写 API key。
+# 需要私密配置时，新建 config.local.toml（已在 .gitignore 里），它会覆盖同名项。
+
+[project]
+# 输出目录，相对于项目根目录
+data_dir = "data"
+
+# ---------- 数据源 ----------
+[sources.arxiv]
+enabled = true
+# arXiv API 于 2023 年起要求 User-Agent 里带联系方式，遵守他们的礼貌使用规范：
+# https://info.arxiv.org/help/api/tou.html
+user_agent = "arxiv-zotero-radar/0.1 (+https://github.com/harryporry77/arxiv-zotero-radar)"
+base_url = "https://export.arxiv.org/api/query"
+
+# 每次请求最多返回多少条（arXiv 单次上限 2000，但我们远用不到）
+max_results = 200
+# 请求之间至少间隔多少秒（arXiv 明确要求 3 秒，别调低）
+min_interval_sec = 3.0
+
+# ---------- 检索条件 ----------
+# 第一周只支持一个 query；后面会升级成 [queries] 多组
+[search]
+categories = ["eess.AS", "cs.SD", "eess.SP"]
+# arXiv 查询语法：cat + any，days 是「看最近多少天」
+lookback_days = 3
+
+# ---------- LLM（本周不使用，先占位） ----------
+[llm]
+provider = "ecnu"
+model = "ecnu-max"
+# key 从环境变量读，绝不写进文件
+api_key_env = "ECNU_API_KEY"
+base_url = "https://chat.ecnu.edu.cn/open/api/v1"
+
+# ---------- 输出端（本周只有 json） ----------
+[sinks.json]
+enabled = true
