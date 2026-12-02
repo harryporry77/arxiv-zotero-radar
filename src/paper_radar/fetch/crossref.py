@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from urllib.parse import quote
 
 from ..models import Author, Paper
 from ..state.identity import normalize_arxiv_id, normalize_doi
@@ -36,7 +37,7 @@ def _date_parts(value: object) -> str:
         return ""
     try:
         validated = date(*(first + [1] * (3 - len(first))))
-    except ValueError:
+    except (ValueError, OverflowError):
         return ""
     return validated.isoformat()[: (4, 7, 10)[len(first) - 1]]
 
@@ -68,7 +69,8 @@ def parse_crossref(payload: dict) -> list[Paper]:
             if name:
                 authors.append(Author(name, "; ".join(filter(None, affiliations)) or None))
 
-        url = web_url(work.get("URL")) or f"https://doi.org/{doi}"
+        # DOI suffix punctuation is identifier data, not URL query/fragment syntax.
+        url = web_url(work.get("URL")) or f"https://doi.org/{quote(doi, safe='/')}"
         pdf_url = ""
         for link in records(work.get("link")):
             href = web_url(link.get("URL"))

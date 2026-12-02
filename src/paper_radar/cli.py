@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import Config, load_config
+from .doctor import render, run_checks
 from .pipeline import discover, run_pipeline
 from .sinks import json_out
 
@@ -38,6 +39,8 @@ def cmd_fetch(args: argparse.Namespace, config: Config) -> int:
 
 
 def cmd_run(args: argparse.Namespace, config: Config) -> int:
+    if getattr(args, "library_context", False):
+        config = replace(config, use_library_context=True)
     result = run_pipeline(
         config, offline=args.offline, score=args.score, zotero=args.zotero, apply=args.apply,
     )
@@ -50,12 +53,20 @@ def cmd_run(args: argparse.Namespace, config: Config) -> int:
     return int(bool(result.source_errors or result.pending or result.zotero_error))
 
 
+def cmd_doctor(args: argparse.Namespace, config: Config) -> int:
+    report = run_checks(config)
+    print(render(report))
+    return 0 if report.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="radar", description="论文雷达")
     parser.add_argument("--config", type=Path, help="指定 TOML 配置文件")
     commands = parser.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("fetch", help="抓取 arXiv 并输出原有格式的 JSON")
     run = commands.add_parser("run", help="发现、生成简报并按需同步到 Zotero")
+    doctor = commands.add_parser("doctor", help="检查代理、数据源、Zotero 与模型服务")
+    doctor.set_defaults(func=cmd_doctor)
     for command in (fetch, run):
         command.add_argument("--offline", type=Path, metavar="XML", help="从本地 Atom XML 读取候选")
     fetch.set_defaults(func=cmd_fetch)
@@ -63,6 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--score", action="store_true", help="请求模型评分")
     run.add_argument("--zotero", action="store_true", help="生成 Zotero 同步计划")
     run.add_argument("--apply", action="store_true", help="写状态和缓存，并执行 Zotero 同步")
+    run.add_argument(
+        "--library-context", action="store_true",
+        help="评分时附带本地 Zotero 文库摘要（标题、标签、收藏夹名，不含摘要）",
+    )
     return parser
 
 

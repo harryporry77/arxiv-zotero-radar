@@ -13,6 +13,8 @@ from paper_radar.sinks.zotero import ZoteroClient, ZoteroConfig
 TOKEN = "T" * 32
 PDF = b"%PDF-1.4\n\xfe\x00\n%%EOF\n"
 PDF_URL = "http://arxiv.org/pdf/2401.12345v2"
+# arXiv advertises http, but the radar stores the TLS form.
+PDF_URL_TLS = "https://arxiv.org/pdf/2401.12345v2"
 CQLLECTION = "CQLLECT2"
 
 
@@ -155,6 +157,43 @@ def paper(pdf=PDF_URL):
     )
 
 
+@pytest.mark.parametrize(("advertised", "expected"), [
+    ("http://arxiv.org/pdf/2401.12345v2", "https://arxiv.org/pdf/2401.12345v2"),
+    ("https://arxiv.org/pdf/2401.12345v2", "https://arxiv.org/pdf/2401.12345v2"),
+    ("http://example.org/paper.pdf", "http://example.org/paper.pdf"),
+])
+def test_linked_pdf_uses_tls_for_arxiv_hosts(zotero, advertised, expected):
+    fake, url = zotero
+    client = ZoteroClient(ZoteroConfig(url, local_key="FakeLocalKey"))
+    result = client.sync_paper(paper(pdf=advertised), apply=True)
+    assert result.pdf == "linked"
+    link = [row["data"] for row in fake.rows.values()
+            if row["data"].get("itemType") == "attachment"][0]
+    assert link["url"] == expected
+
+
+def test_existing_http_attachment_is_not_duplicated_by_https_writes(zotero):
+    """A library written before the TLS change must not gain a second PDF."""
+    fake, url = zotero
+    parent = fake.add({"itemType": "preprint", "title": paper().title, "tags": [],
+                       "collections": [], "extra": "arXiv: 2401.12345"})
+    fake.add({"itemType": "attachment", "parentItem": parent["key"], "linkMode": "linked_url",
+              "title": "PDF", "url": "http://arxiv.org/pdf/2401.12345v2",
+              "contentType": "application/pdf", "tags": [{"tag": "paper-radar:pdf"}]})
+    client = ZoteroClient(ZoteroConfig(url, local_key="FakeLocalKey"))
+    result = client.sync_paper(paper(), apply=True)
+    assert result.completed
+    assert result.pdf == "linked"
+    attachments = [row for row in fake.rows.values()
+                   if row["data"].get("itemType") == "attachment"]
+    assert len(attachments) == 1
+    # The single POST is the parent tag update, never an attachment write.
+    posts = [request for request in fake.requests if request[0] == "POST"]
+    assert len(posts) == 1
+    assert all(json.loads(body)[0].get("itemType") != "attachment"
+               for _, _, _, body in posts if body)
+
+
 def test_preview_pagination_and_apply(zotero):
     fake, url = zotero
     fake.add({"itemType": "journalArticle", "title": "Earlier Study"})
@@ -182,11 +221,29 @@ def test_preview_pagination_and_apply(zotero):
     assert parent["tags"] == [{"tag": tag} for tag in ("eess.AS", "enhancement", "keep")]
     assert note["parentItem"] == link["parentItem"] == result.item_key
     assert note["note"] == "<p>&lt;test&gt;<br>Second line</p>"
-    assert link["url"] == PDF_URL
+    assert link["url"] == PDF_URL_TLS
     assert link["linkMode"] == "linked_url"
     repeat = client.sync_paper(paper(), apply=True, **options)
     assert repeat.status == "unchanged" and repeat.pdf == "linked"
     assert sum(request[0] == "POST" for request in fake.requests) == 3
+
+
+@pytest.mark.parametrize("stored_doi", [
+    "https://doi.org/10.1234/ABC?utm_source=export",
+    "https://doi.org/10.1234/ABC#section",
+])
+def test_normalized_library_doi_prevents_duplicate_parent(zotero, stored_doi):
+    fake, url = zotero
+    row = fake.add({
+        "itemType": "journalArticle", "title": "Original title", "DOI": stored_doi,
+        "tags": [], "collections": [],
+    })
+    client = ZoteroClient(ZoteroConfig(url, local_key="FakeLocalKey"))
+    candidate = Paper("crossref", "10.1234/abc", "Revised title", doi="10.1234/abc")
+    result = client.sync_paper(candidate, apply=True)
+    assert result.completed
+    assert result.item_key == row["key"]
+    assert len(fake.rows) == 1
 
 
 def test_doi_update_conflict_and_title_review(zotero):
@@ -283,7 +340,7 @@ def test_switching_pdf_mode_converts_instead_of_duplicating(zotero, monkeypatch)
     assert routed("store").sync_paper(paper(), apply=True).pdf == "stored"
     repeat = routed("store").sync_paper(paper(), apply=True)
     assert repeat.status == "unchanged" and repeat.pdf == "stored"
-    attachments = [row for row in fake.rows.values() if row["data"].get("url") == PDF_URL]
+    attachments = [row for row in fake.rows.values() if row["data"].get("url") == PDF_URL_TLS]
     assert len(attachments) == 1
     assert attachments[0]["data"]["linkMode"] == "imported_url"
 

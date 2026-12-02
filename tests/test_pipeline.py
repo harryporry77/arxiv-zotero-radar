@@ -20,7 +20,7 @@ ATOM = Path(__file__).with_name("fixtures") / "arxiv_sample.xml"
 @pytest.fixture
 def m5_model(monkeypatch):
     monkeypatch.setenv("M5_MODEL_KEY", "fake-model-key")
-    mode = {"value": "ok", "requests": 0, "focus": []}
+    mode = {"value": "ok", "requests": 0, "focus": [], "scores": (10, 10, 10)}
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -37,8 +37,10 @@ def m5_model(monkeypatch):
                 self.send_error(503, "body must stay out of reports")
                 return
             scores = {
-                name: {"score": 10, "reason": f"{name} test reason"}
-                for name in ("relevance", "transferable", "novelty")
+                name: {"score": value, "reason": f"{name} test reason"}
+                for name, value in zip(
+                    ("relevance", "transferable", "novelty"), mode["scores"], strict=True,
+                )
             }
             content = "body must stay out of reports" if mode["value"] == "malformed" else (
                 json.dumps(scores)
@@ -235,6 +237,69 @@ def test_m5_pipeline_persists_aliases_only_for_successful_representatives(
     ]
     assert state.unseen(aliases) == [aliases[1]]
     assert mode["requests"] == 1
+
+
+def test_report_rounds_scores_like_the_brief(tmp_path, m5_model):
+    """JSON must not show 7.6499999999999995 while the brief shows 7.65."""
+    mode, url = m5_model
+    # 9/8/7 reproduces the live ecnu-max result: unrounded composite is
+    # 7.6499999999999995, which previously leaked into latest.json.
+    mode["scores"] = (9, 8, 7)
+    config = tmp_path / "config.toml"
+    config.write_text(_settings(url), encoding="utf-8")
+    assert _run(config, "--score") == 0
+    report = _report(tmp_path)
+    composites = [entry["score"]["composite"] for entry in report["processing"]]
+    assert composites == [7.65, 7.65]
+    raw = (tmp_path / "data/latest.json").read_text(encoding="utf-8")
+    assert "7.6499999999999995" not in raw
+    for entry in report["processing"]:
+        assert entry["score"]["decision"] == "library_review"
+        for name, expected in (("relevance", 9.0), ("transferable", 8.0), ("novelty", 7.0)):
+            assert entry["score"][name] == expected
+
+
+def test_pipeline_brief_explains_missing_and_skipped_pdf(
+    tmp_path, monkeypatch, m5_model, zotero,
+):
+    fake, zotero_url = zotero
+    mode, model_url = m5_model
+    config = tmp_path / "config.toml"
+    # The sample feed advertises a PDF only for the first entry.
+    config.write_text(_settings(model_url, zotero_url=zotero_url), encoding="utf-8")
+    monkeypatch.setenv("ZOTERO_LOCAL_API_KEY", "FakeLocalKey")
+    assert _run(config, "--score", "--zotero") == 0
+    markdown = (tmp_path / "data/latest.md").read_text(encoding="utf-8")
+    assert "来源未提供 PDF" in markdown
+    assert markdown.count("来源未提供 PDF") == 1
+
+    config.write_text(_settings(model_url, zotero_url=zotero_url, pdf="skip"), encoding="utf-8")
+    assert _run(config, "--score", "--zotero") == 0
+    markdown = (tmp_path / "data/latest.md").read_text(encoding="utf-8")
+    assert "来源未提供 PDF" in markdown
+    # With pdf_mode=skip the paper that has a PDF is reported as skipped, not missing.
+    statuses = [
+        entry["zotero"]["pdf"] for entry in _report(tmp_path)["processing"]
+    ]
+    assert sorted(statuses) == ["missing", "skipped"]
+    assert "PDF 按配置跳过" in markdown
+    assert not fake.rows
+
+
+@pytest.mark.parametrize("score", [False, True])
+def test_pipeline_missing_abstract_writes_report(tmp_path, monkeypatch, score):
+    config = tmp_path / "config.toml"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.delenv("ECNU_API_KEY", raising=False)
+    monkeypatch.setattr(arxiv, "fetch_arxiv", lambda config: [
+        Paper("arxiv", "2401.12345", "Paper without an abstract", abstract=None),
+    ])
+    flags = ["--score"] if score else []
+    assert main(["--config", str(config), "run", *flags]) == int(score)
+    report = _report(tmp_path)
+    assert report["count"] == 1
+    assert report["pending"] == int(score)
+    assert "摘要：不可用" in (tmp_path / "data/latest.md").read_text(encoding="utf-8")
 
 
 def test_m5_pipeline_custom_focus_reaches_model_and_rotates_cache(tmp_path, m5_model):

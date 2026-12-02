@@ -28,3 +28,8 @@ Thumbs.db
 
 # ---------- Alma 会话快照 ----------
 .alma-snapshots
+
+# ---------- 本地验证记录（含个人文库统计，不公开） ----------
+docs/focus-experiment-*.md
+docs/issues.md
+docs/system-check-*.md

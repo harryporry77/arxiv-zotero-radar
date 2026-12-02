@@ -68,7 +68,10 @@ def paper():
 @pytest.fixture
 def waits(monkeypatch):
     delays = []
-    monkeypatch.setattr(scoring, "time", SimpleNamespace(sleep=delays.append, time=lambda: 10000))
+    monkeypatch.setattr(
+        scoring, "time",
+        SimpleNamespace(sleep=delays.append, time=lambda: 10000, monotonic=lambda: 10000),
+    )
     return delays
 
 
@@ -147,7 +150,9 @@ def test_retries_and_terminal_errors(service, paper, waits):
     )
     assert score_paper(paper, config).detail == "模型服务返回 HTTP 503"
     assert len(requests) == 5
-    assert waits == [0.5, 0.5]
+    # The bare 429 has no Retry-After, so the rate-limit floor applies; the 500
+    # keeps its exponential backoff.
+    assert waits == [15.0, 0.5]
 
 
 @pytest.mark.parametrize("header", ["0007", formatdate(10007, usegmt=True)])
@@ -354,3 +359,125 @@ def test_failed_cache_replace_cleans_temporary_and_preserves_target(
     assert retained.suffix == ".json"
     assert retained.read_bytes() == existing
     assert score_paper(paper, replace(config, enabled=False), cache_dir=tmp_path).relevance == 9
+
+
+def _scores(relevance, transferable, novelty):
+    return json.dumps({
+        "relevance": {"score": relevance, "reason": "相关性依据"},
+        "transferable": {"score": transferable, "reason": "可迁移性依据"},
+        "novelty": {"score": novelty, "reason": "新颖度依据"},
+    })
+
+
+def test_multiple_samples_take_per_dimension_median(service, paper):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(10, 9, 8))))
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    responses.append((200, _reply(_scores(9, 7, 6))))
+    result = score_paper(paper, replace(config, samples=3))
+    assert result.status == "scored"
+    assert result.samples == 3
+    # Median of 10/9/9, 9/8/7, 8/7/6.
+    assert (result.relevance, result.transferable, result.novelty) == (9, 8, 7)
+    assert len(requests) == 3
+
+
+def test_single_sample_keeps_one_request(service, paper):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    result = score_paper(paper, config)
+    assert result.samples == 1
+    assert len(requests) == 1
+
+
+def test_sample_failure_keeps_successful_draws(service, paper):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    responses.append((503, b"down"))
+    result = score_paper(paper, replace(config, samples=3, retries=0))
+    assert result.status == "scored"
+    assert result.samples == 1
+    assert (result.relevance, result.transferable, result.novelty) == (9, 8, 7)
+
+
+def test_temperature_is_sent_only_when_configured(service, paper):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    score_paper(paper, config)
+    assert "temperature" not in requests[0][2]
+
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    score_paper(paper, replace(config, temperature=0))
+    assert requests[1][2]["temperature"] == 0
+
+
+@pytest.mark.parametrize(("scores", "borderline"), [
+    ((9, 8, 7), False),      # 7.65, 0.35 from the 8.0 boundary
+    ((10, 9, 8), True),      # 9.0 is 1.0 away -> not borderline
+    ((10, 10, 5), True),
+])
+def test_borderline_flag_marks_scores_near_tier_edges(service, paper, scores, borderline):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(*scores))))
+    result = score_paper(paper, replace(config, decision_margin=0.5))
+    expected = any(abs(result.composite - edge) <= 0.5 for edge in (4.0, 6.0, 8.0))
+    assert result.borderline is expected
+
+
+def test_borderline_note_appears_in_brief():
+    result = ScoreResult(
+        "arxiv", "1", "scored", model="m", relevance=10, transferable=10, novelty=5,
+        reasons={"relevance": "r", "transferable": "t", "novelty": "n"},
+        composite=7.5, borderline=True,
+    )
+    brief = render_brief([Paper("arxiv", "1", "A long enough title for the test")], [result])
+    assert "贴近档位边界" in brief
+
+
+def test_decision_margin_zero_disables_borderline(service, paper):
+    config, requests, responses = service
+    responses.append((200, _reply(_scores(10, 10, 5))))
+    result = score_paper(paper, replace(config, decision_margin=0))
+    assert result.borderline is False
+
+
+def test_rate_limit_message_mentions_sampling(service, paper):
+    config, requests, responses = service
+    responses.append((429, b"busy"))
+    result = score_paper(paper, replace(config, samples=3, retries=0))
+    assert result.status == "error"
+    assert "429" in result.detail
+    assert "samples=3" in result.detail
+
+
+def test_min_interval_spaces_out_requests(service, paper, monkeypatch):
+    """Pacing must apply between calls, not just on retries."""
+    config, requests, responses = service
+    slept = []
+    monkeypatch.setattr(
+        scoring, "time",
+        SimpleNamespace(sleep=slept.append, time=lambda: 10000,
+                        monotonic=lambda: 1000.0),
+    )
+    scoring._last_request_at = -float("inf")
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    responses.append((200, _reply(_scores(9, 8, 7))))
+    score_paper(paper, replace(config, samples=2, min_interval=30))
+    # Second call must wait out the remaining gap from the first.
+    assert slept == [30]
+
+
+def test_bare_rate_limit_uses_floor_without_retry_after(service, paper, waits):
+    config, requests, responses = service
+    responses.extend([(429, b"busy"), (200, _reply(_scores(9, 8, 7)))])
+    result = score_paper(paper, replace(config, retries=1))
+    assert result.status == "scored"
+    assert len(requests) == 2
+    assert waits == [scoring._RATE_LIMIT_FLOOR]
+
+
+def test_min_interval_rejects_out_of_range():
+    with pytest.raises(ValueError, match="min_interval"):
+        ScoringConfig(min_interval=-1)
+    with pytest.raises(ValueError, match="min_interval"):
+        ScoringConfig(min_interval=301)

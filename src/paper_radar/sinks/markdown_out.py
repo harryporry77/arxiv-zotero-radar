@@ -68,7 +68,9 @@ def render_brief(papers: Iterable[Paper], results: Iterable[ScoreResult] = ()) -
                 f"- 建议：{action}",
             ]
         )
-        if not paper.abstract.strip():
+        if result is not None and result.status == "scored":
+            lines.append(f"- 决策依据：{_literal(result.decision_reason())}")
+        if not (paper.abstract or "").strip():
             lines.append("- 摘要：不可用")
         if result is None or result.status != "scored":
             status = "评分失败" if result and result.status == "error" else "未评分"
@@ -76,7 +78,8 @@ def render_brief(papers: Iterable[Paper], results: Iterable[ScoreResult] = ()) -
         else:
             composite = result.composite
             if composite is not None:
-                lines.append(f"- 综合分：{composite:.2f}")
+                note = "（贴近档位边界，重复评分可能变更档位）" if result.borderline else ""
+                lines.append(f"- 综合分：{composite:.2f}{note}")
             for name, label in _DIMENSIONS:
                 score = getattr(result, name)
                 score = f"{score:.1f}" if isinstance(score, (int, float)) else score

@@ -14,12 +14,20 @@ _ARXIV = re.compile(r"(\d{4}\.\d{4,5}|[a-z][a-z0-9.-]*/\d{7})(v[1-9]\d*)?")
 
 
 def normalize_doi(value: str) -> str:
-    value = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value.strip(), flags=re.I)
-    # Query strings and fragments are link decoration, not part of the DOI.
-    value = value.split("#", 1)[0].split("?", 1)[0]
-    value = unquote(value).strip()
-    # Citations and pasted text often leave sentence punctuation on the identifier.
-    value = value.rstrip(".,;:")
+    value = value.strip()
+    if value.lower().startswith(("https://", "http://")):
+        try:
+            url = urlsplit(value)
+        except ValueError:
+            return ""
+        if url.hostname not in {"doi.org", "dx.doi.org"} or url.username is not None:
+            return ""
+        # Decode URL paths once; query/fragment are URL decorations only.
+        value = unquote(url.path.removeprefix("/"))
+    else:
+        value = re.sub(r"^doi:\s*", "", value, flags=re.I)
+    # Raw DOI suffixes may contain punctuation, %, ? and #. Preserve them so
+    # distinct identifiers stay distinct and normalization remains idempotent.
     value = value.casefold()
     return value if _DOI.fullmatch(value) else ""
 

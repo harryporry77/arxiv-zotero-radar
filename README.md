@@ -40,7 +40,7 @@ uv run --no-project radar run --offline tests/fixtures/arxiv_sample.xml
 focus = "语音增强、实时降噪和音频语言模型，关注可迁移的方法"
 ```
 
-**兴趣用于评分；检索范围另行配置。** arXiv 使用 `search.categories` 和 `lookback_days`，OpenAlex/Crossref 使用各自的查询与日期。只改兴趣不会自动搜索另一个领域。完整示例见 [音频研究](examples/audio.toml) 和 [分子机器学习](examples/molecular-ml.toml)。
+**兴趣用于评分；检索范围另行配置。** arXiv 使用 `search.categories` 和 `lookback_days`，OpenAlex/Crossref 使用各自的查询与日期。只改兴趣不会自动搜索另一个领域。完整示例见 [音频研究](examples/audio.toml)、[生成建模与可解释性方法](examples/methods.toml) 和 [分子机器学习](examples/molecular-ml.toml)。
 
 用 `uv pip install -e .` 从仓库安装后（示例配置不在 wheel 内），在仓库根目录运行：
 
@@ -63,7 +63,11 @@ uv run --no-project radar run --score --zotero
 uv run --no-project radar run --score --zotero --apply
 ```
 
-评分支持 OpenAI 兼容的 Chat Completions 端点，默认示例模型为 `ecnu-max`。服务资格、可用性与免费额度取决于用户账户。OpenAlex 匿名访问有有限额度，当前客户端匿名模式只取单页；密钥使用 `OPENALEX_API_KEY`。
+数据源包括 arXiv、OpenAlex、Crossref 和 DOAJ，可按需组合启用，跨源按 DOI 与 arXiv ID 去重。arXiv 高频访问可能返回 403，此时其他来源照常工作。
+
+评分有两种后端：`chat` 走 OpenAI 兼容接口并给出中文理由；`decision` 走结构化接口，重复调用结果完全一致，但只返回档位概率与置信度。服务资格与额度取决于用户账户。OpenAlex 匿名访问有有限额度，密钥使用 `OPENALEX_API_KEY`。
+
+先跑 `radar doctor` 可以一次性检查代理、数据源、Zotero 与模型服务，不必等抓取失败才发现配置问题。
 
 Zotero 写入需要 Zotero 10+，当前须按[官方本地授权流程](https://www.zotero.org/support/dev/web_api/v3/local_api)取得可复用本地密钥并设置 `ZOTERO_LOCAL_API_KEY`；CLI 尚未集成授权向导。Web API 密钥与本地密钥不同。建议首先在专用测试库验证，预览不会修改库或完成状态。
 
@@ -80,6 +84,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-集成阶段已在 Windows Python 3.11/3.14 各通过 117 项测试，构建并验证了 wheel 安装后的离线入口。模型和 Zotero 测试使用模拟服务；本地结果不代表托管 CI 或真实桌面写入已通过。
+已在 Windows Python 3.11/3.14 各通过 236 项测试，并在仓库外验证 wheel 与源码包安装后的离线入口。真实环境验证包括：OpenAlex 与 DOAJ 小批抓取、真实模型评分（chat 与 decision 两种后端）、真实 Zotero 写入与重复运行幂等、只读预览与 `radar doctor` 自检。arXiv 在验证期间对该网络返回 403，未完成当日抓取。详见[系统检查记录](docs/system-check-2026-11-29.md)；本地结果不代表托管 CI，Linux 仍未经实机验证。
 
 [贡献指南](CONTRIBUTING.md) · [使用手册](docs/usage.md) · [Alpha 验收](docs/alpha-acceptance.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.md) · [MIT 许可](LICENSE)

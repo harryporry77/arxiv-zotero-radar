@@ -109,7 +109,8 @@ class SeenState:
         for row in rows:
             try:
                 values = json.loads(row[0])
-                if not isinstance(values, list) or len(values) != 6:
+                if (not isinstance(values, list) or len(values) != 6
+                        or not all(isinstance(value, str) for value in values)):
                     raise ValueError
             except (TypeError, ValueError, RecursionError):
                 raise ValueError(

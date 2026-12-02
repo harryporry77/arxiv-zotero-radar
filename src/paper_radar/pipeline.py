@@ -10,17 +10,43 @@ from dataclasses import asdict, dataclass, replace
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
 from .config import Config
-from .fetch import arxiv, crossref, openalex
+from .fetch import arxiv, crossref, doaj, openalex
 from .fetch.http import SourceError
+from .library_context import read_library_interest
 from .models import Paper
 from .scoring import ScoreResult, score_papers
 from .sinks.json_out import write_reports
 from .sinks.markdown_out import render_brief
 from .sinks.zotero import ZoteroClient, ZoteroError, ZoteroResult
 from .state import SeenState, deduplicate
+
+_PDF_NOTES = {
+    "missing": "来源未提供 PDF",
+    "skipped": "PDF 按配置跳过",
+}
+
+
+def _score_record(result: ScoreResult, *, transferable_weight: float = 0.8) -> dict:
+    """Serialize a score with the same rounding the brief uses.
+
+    Decisions keep using the unrounded composite; only the reported numbers
+    are rounded, so JSON and Markdown never disagree.
+    """
+    record = {
+        **asdict(result),
+        "decision": result.decision,
+        "decision_reason": result.decision_reason(transferable_weight=transferable_weight),
+    }
+    if record["composite"] is not None:
+        record["composite"] = round(record["composite"], 2)
+    for name in ("relevance", "transferable", "novelty"):
+        if record[name] is not None:
+            record[name] = round(record[name], 1)
+    return record
 
 
 @dataclass(frozen=True)
@@ -32,6 +58,38 @@ class RunResult:
     zotero_error: str
 
 
+def _configured_proxy() -> str:
+    """Return the proxy that urllib would use, if any, for reporting only."""
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
+                 "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            # Never echo credentials that may be embedded in the URL. urlsplit
+            # accepts malformed input without raising, so check hostname and
+            # port explicitly rather than relying on an exception.
+            try:
+                parts = urlsplit(value)
+                port = parts.port
+            except ValueError:
+                return "(已配置，格式无法解析)"
+            if not parts.hostname:
+                return "(已配置，格式无法解析)"
+            suffix = f":{port}" if port else ""
+            return f"{parts.scheme or 'http'}://{parts.hostname}{suffix}"
+    return ""
+
+
+def _is_connection_refused(exc: Exception) -> bool:
+    """True when the local proxy or host actively refused the connection."""
+    if isinstance(exc, URLError) and exc.reason is not None:
+        reason = exc.reason
+        # Windows reports WinError 10061; POSIX reports ConnectionRefusedError.
+        if isinstance(reason, ConnectionRefusedError):
+            return True
+        return getattr(reason, "winerror", None) == 10061
+    return isinstance(exc, ConnectionRefusedError)
+
+
 def source_error(source: str, exc: Exception) -> str:
     """Describe source failures without copying remote response text or URLs."""
     if isinstance(exc, (SourceError, HTTPError)):
@@ -40,9 +98,19 @@ def source_error(source: str, exc: Exception) -> str:
             return f"HTTP {status}。请检查服务状态、访问权限和请求配额后重试。"
         if source == "openalex":
             return "请求失败。请检查响应格式、API 密钥和分页配置后重试。"
+        if source == "doaj":
+            return "请求失败。请检查查询词和响应格式后重试。"
         return "服务返回无效响应。请检查查询条件后重试。"
     if isinstance(exc, (ParseError, UnicodeError)):
         return "输入格式无效。请检查 UTF-8 Atom XML。"
+    if _is_connection_refused(exc):
+        proxy = _configured_proxy()
+        if proxy:
+            return (
+                f"连接被拒绝，代理 {proxy} 可能未运行或端口已变更。"
+                "请确认代理端口，或临时清除 HTTP_PROXY/HTTPS_PROXY 环境变量后重试。"
+            )
+        return "连接被拒绝。请检查网络，或该服务是否禁止了当前网络访问。"
     return "连接或读取失败。请检查文件、网络及服务状态后重试。"
 
 
@@ -64,6 +132,9 @@ def discover(config: Config, offline: Path | None = None) -> tuple[list[Paper], 
         cross = config.crossref
         if cross is not None:
             sources["crossref"] = lambda: crossref.fetch_crossref(cross)
+        doaj_config = config.doaj
+        if doaj_config is not None:
+            sources["doaj"] = lambda: doaj.fetch_doaj(doaj_config)
     if not sources:
         raise ValueError("请至少启用一个数据源，或使用 --offline")
 
@@ -192,8 +263,19 @@ def run_pipeline(
     active = [members[0] for members in groups.values()]
     model_key = os.getenv(config.llm.api_key_env, "").strip() if score else ""
     scoring = replace(config.scoring, api_key=model_key)
+    library_context = ""
+    library_error = ""
+    if score and config.use_library_context:
+        # Only titles, tags and collection names are read, never abstracts.
+        try:
+            library_context = read_library_interest(
+                config.zotero.base_url.rstrip("/") + f"/api/{config.zotero.library}",
+            ).summary()
+        except (OSError, ValueError):
+            library_error = "无法读取本地文库，本轮按未启用文库上下文处理。"
     scored = score_papers(
         active, scoring, cache_dir=data_dir / "score-cache", write_cache=apply,
+        library_context=library_context,
     ) if score else [
         ScoreResult(paper.source, paper.source_id, "unscored", detail="本次未请求评分")
         for paper in active
@@ -231,7 +313,7 @@ def run_pipeline(
             status = "score_pending"
             if (
                 result.status == "unscored" and scoring.enabled and not model_key
-                and representative.abstract.strip()
+                and (representative.abstract or "").strip()
             ):
                 result = replace(result, detail=f"请设置 {config.llm.api_key_env} 后重试")
         elif zotero and result.decision in {"library_note", "library_review", "review"}:
@@ -250,16 +332,21 @@ def run_pipeline(
             reports[id(paper)] = {
                 "representative": [representative.source, representative.source_id],
                 "status": status,
-                "score": {**asdict(result), "decision": result.decision},
+                "score": _score_record(
+                    result, transferable_weight=scoring.transferable_weight,
+                ),
                 "zotero": asdict(sync) if sync else None,
             }
             brief_results[id(paper)] = replace(
                 result, source=paper.source, source_id=paper.source_id,
             )
         actions = f"（{', '.join(sync.actions)}）" if sync and sync.actions else ""
+        pdf_note = f" · {_PDF_NOTES[sync.pdf]}" if sync and sync.pdf in _PDF_NOTES else ""
         detail = f" · {sync.error}" if sync and sync.error else ""
         records = "、".join(str(position[id(paper)]) for paper in members)
-        brief_notes.append(f"- 报告记录 {records} · {labels[status]}{actions}{detail}")
+        brief_notes.append(
+            f"- 报告记录 {records} · {labels[status]}{actions}{pdf_note}{detail}"
+        )
     if already_complete:
         records = "、".join(str(position[id(paper)]) for paper in already_complete)
         brief_notes.append(f"- 报告记录 {records} · 此工作流已完成")
@@ -270,6 +357,8 @@ def run_pipeline(
         brief += "".join(f"- {name} · {message}\n" for name, message in errors.items())
     if zotero_error:
         brief += f"\n## Zotero 连接错误\n\n{zotero_error}\n"
+    if library_error:
+        brief += f"\n## 文库上下文\n\n{library_error}\n"
     if brief_notes:
         brief += "\n## 处理状态\n\n" + "\n".join(brief_notes) + "\n"
     path = write_reports({

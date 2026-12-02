@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
+from urllib.error import HTTPError, URLError
 
 from ..config import Config, SearchConfig
 from ..models import Author, Paper
@@ -152,21 +153,48 @@ def _respect_rate_limit(min_interval_sec: float) -> None:
     _last_request_at = time.monotonic()
 
 
+_RETRYABLE_STATUS = frozenset({408, 429})
+_ARXIV_RETRIES = 2
+_ARXIV_TIMEOUT = 60.0
+
+
+def _is_retryable_status(status: int) -> bool:
+    return status in _RETRYABLE_STATUS or 500 <= status <= 599
+
+
 def fetch_arxiv(config: Config, *, sleep: bool = True) -> list[Paper]:
     """主入口：查 arXiv，返回统一格式的论文列表。
 
     只有一个请求（不分页）。原因：把 max_results 设到 200 已经覆盖了
     eess.AS + cs.SD 三天的量；真到需要翻页那天，再在 cli 里循环 start 参数。
     过早写分页 = 写了没人测的分支。
+
+    请求会重试：arXiv 在高频访问时既可能返回 5xx/429，也可能直接掐断 TLS
+    连接（实测出现 `SSL: UNEXPECTED_EOF_WHILE_READING`）。不重试的话，一次
+    网络抖动就会让整轮抓取失败，报告里只剩一条来源错误。
     """
     query = build_query(config.search)
     url = build_url(config, query)
 
-    if sleep:
-        _respect_rate_limit(config.arxiv.min_interval_sec)
-
     req = urllib.request.Request(url, headers={"User-Agent": config.arxiv.user_agent})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        raw = resp.read()
-
-    return parse_feed(raw.decode("utf-8"))
+    last_error: Exception | None = None
+    for attempt in range(_ARXIV_RETRIES + 1):
+        if sleep:
+            _respect_rate_limit(config.arxiv.min_interval_sec)
+        try:
+            with urllib.request.urlopen(req, timeout=_ARXIV_TIMEOUT) as resp:
+                raw = resp.read()
+            return parse_feed(raw.decode("utf-8"))
+        except HTTPError as exc:
+            exc.close()
+            last_error = exc
+            if not _is_retryable_status(exc.code) or attempt == _ARXIV_RETRIES:
+                raise
+        except (URLError, OSError) as exc:
+            # Includes ssl.SSLError / ConnectionResetError during urlopen or read.
+            last_error = exc
+            if attempt == _ARXIV_RETRIES:
+                raise
+        if attempt < _ARXIV_RETRIES:
+            time.sleep(2 ** (attempt + 1))
+    raise last_error  # pragma: no cover - loop always returns or raises

@@ -1,52 +1,35 @@
-# arxiv-zotero-radar 配置文件
-# 这个文件里**只放可以公开的东西**，不要写 API key。
-# 需要私密配置时，新建 config.local.toml（已在 .gitignore 里），它会覆盖同名项。
+# arxiv-zotero-radar 配置参考
+#
+# 这个文件只放可以公开的内容。**不要在这里写 API key**；密钥一律从环境变量读取。
+# 需要私有覆盖时新建 config.local.toml（已在 .gitignore 中），它会覆盖这里的同名项。
 
 [project]
-# 输出目录，相对于项目根目录
+# 输出目录，相对于配置文件所在位置。
+# 快照写入 <data_dir>/runs/，最新入口为 <data_dir>/latest.json 与 latest.md。
 data_dir = "data"
 
-# ---------- 数据源 ----------
+# ---------------------------------------------------------------- 数据源
+# 四个源可以任意组合。默认只开 arXiv；某源失败不影响其他源。
 [sources.arxiv]
 enabled = true
-# arXiv API 于 2023 年起要求 User-Agent 里带联系方式，遵守他们的礼貌使用规范：
-# https://info.arxiv.org/help/api/tou.html
+# arXiv 要求 User-Agent 带联系方式，见 https://info.arxiv.org/help/api/tou.html
 user_agent = "arxiv-zotero-radar/0.1 (+https://github.com/harryporry77/arxiv-zotero-radar)"
 base_url = "https://export.arxiv.org/api/query"
-
-# 每次请求最多返回多少条（arXiv 单次上限 2000，但我们远用不到）
+# 单次请求最多返回条数。
 max_results = 200
-# 请求之间至少间隔多少秒（arXiv 明确要求 3 秒，别调低）
+# 两次请求的最小间隔（秒）。arXiv 明确要求 3 秒，不要调低。
 min_interval_sec = 3.0
 
-# ---------- 检索条件 ----------
-# arXiv 分类和 UTC 回溯窗口
-[search]
-categories = ["eess.AS", "cs.SD", "eess.SP"]
-# arXiv 查询语法：cat + any，days 是「看最近多少天」
-lookback_days = 3
-
-# ---------- 显式 --score 才使用模型 ----------
-[llm]
-provider = "ecnu"
-model = "ecnu-max"
-# key 从环境变量读，绝不写进文件
-api_key_env = "ECNU_API_KEY"
-base_url = "https://chat.ecnu.edu.cn/open/api/v1"
-
-[scoring]
-focus = "语音增强、音频语言模型及相关方法"
-transferable_weight = 0.8
-novelty_floor = 0.5
-
-# 使用 TOML 日期或引用的 YYYY-MM-DD；省略任一边界代表该方向不限日期。
 [sources.openalex]
 enabled = false
 query = "speech enhancement"
+# 省略任一边界代表该方向不限日期。
 # from_date = 2026-01-01
 # to_date = 2026-12-31
 max_results = 30
+# 匿名访问只能取单页，此时 max_results 不应超过 page_size。
 page_size = 30
+# 密钥变量名；配置分页或提高额度时使用。
 api_key_env = "OPENALEX_API_KEY"
 
 [sources.crossref]
@@ -56,10 +39,86 @@ query = "speech enhancement"
 # to_date = 2026-12-31
 max_results = 30
 page_size = 30
+# 填入邮箱可进入 Crossref 礼貌池，提高稳定性。
+# mailto = "you@example.org"
 
-# --zotero 默认预览，配合 --apply 才同步。
+# DOAJ：开放获取期刊，摘要完整，适合补充 arXiv 未覆盖的领域。
+[sources.doaj]
+enabled = false
+query = "speech enhancement deep learning"
+# DOAJ 只提供年份，日期过滤按年比较。
+# from_date = 2022-01-01
+max_results = 30
+page_size = 30
+
+# ---------------------------------------------------------------- 检索条件
+# 仅作用于 arXiv。其他源用各自的 query 与日期。
+[search]
+categories = ["eess.AS", "cs.SD", "eess.SP"]
+lookback_days = 3
+
+# ---------------------------------------------------------------- 模型
+# 只有显式加 --score 才会调用模型。
+[llm]
+provider = "ecnu"
+model = "ecnu-max"
+# 密钥从环境变量读取，绝不写入文件。
+api_key_env = "ECNU_API_KEY"
+base_url = "https://chat.ecnu.edu.cn/open/api/v1"
+
+# ---------------------------------------------------------------- 评分
+[scoring]
+# 自然语言研究兴趣。检索范围由上面的 categories / query 决定，改这里不会换搜索领域。
+focus = "语音增强、音频语言模型及相关方法"
+
+# 综合分 = max(相关性, transferable_weight × 可迁移性) × (novelty_floor + (1-novelty_floor) × 新颖度/10)
+transferable_weight = 0.8
+novelty_floor = 0.5
+
+# 后端：
+#   chat     —— /chat/completions，给出每个维度的中文理由，重复调用有波动
+#   decision —— /systemone，结构化评分，重复调用结果完全一致，只给档位概率与置信度
+# 选 decision 时 model 必须是 "ecnu-decision"。
+backend = "chat"
+
+# 档位阈值：≥note 入库并生成笔记，≥review 入库待评估，≥brief 仅简报。
+# 若一轮跑下来几乎没有入库，可下调；必须满足 0 ≤ brief < review < note ≤ 10。
+note_threshold = 8.0
+review_threshold = 6.0
+brief_threshold = 4.0
+
+# 距档位边界不超过该值时标记为 borderline，提示重复评分可能改变结论。设 0 关闭。
+decision_margin = 0.5
+
+# 多次采样取中位数，用于抑制 chat 后端的评分波动。decision 后端为确定性，自动按 1 次处理。
+samples = 1
+
+# 采样温度，留空则不发送该字段。
+# temperature = 0
+
+# 两次模型调用之间的最小间隔（秒），避免触发按 token 计的限流。
+min_interval = 0
+
+# 单次请求超时（秒）。真实评分响应约 20 秒，慢模型或长摘要可调高，上限 120。
+timeout = 60
+
+# 失败重试次数与退避。
+retries = 1
+retry_backoff = 0.5
+max_retry_delay = 30.0
+
+# 是否把本地文库摘要（标题、标签、收藏夹名，不含摘要正文）随评分请求发送。
+# 默认关闭：开启后这些内容会离开本机。也可用 --library-context 临时开启。
+use_library_context = false
+
+# ---------------------------------------------------------------- Zotero
+# 默认只预览；加 --apply 才会写入。
 [zotero]
 base_url = "http://127.0.0.1:23119"
 library = "users/0"
+# 目标收藏夹 key，留空表示不指定。
 collection_key = ""
+# link 只建 URL 附件；store 下载并保存 PDF（仅限 arXiv 直链）；skip 不处理 PDF。
 pdf_mode = "link"
+timeout = 15
+max_pdf_bytes = 26214400

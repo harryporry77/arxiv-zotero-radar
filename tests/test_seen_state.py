@@ -15,8 +15,8 @@ TITLE = "Streaming Speech Enhancement with Synthetic Audio"
 def test_identifier_normalization():
     assert normalize_doi(" HTTPS://DX.DOI.ORG/10.5555/AB%2Fcd ") == "10.5555/ab/cd"
     assert normalize_doi("identifier") == ""
-    # Pasted citations and tracking links must still match the bare DOI.
-    assert normalize_doi("10.5555/AB%2Fcd.") == "10.5555/ab/cd"
+    # Raw suffixes are identifiers; only resolver URLs carry URL decorations.
+    assert normalize_doi("10.5555/AB%2Fcd.") == "10.5555/ab%2fcd."
     assert normalize_doi("https://doi.org/10.5555/ab/cd?utm_source=x#frag") == "10.5555/ab/cd"
     assert normalize_arxiv_id("https://arxiv.org/pdf/HEP-TH/9901001v3.pdf") == "hep-th/9901001"
     assert normalize_arxiv_id("10.48550/arxiv.2611.12345") == "2611.12345"

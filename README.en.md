@@ -40,7 +40,7 @@ Set `scoring.focus` in `config.local.toml`:
 focus = "Speech enhancement, real-time denoising, and audio language models; prioritize transferable methods"
 ```
 
-**Scoring interests and retrieval scope are separate.** Set arXiv categories and lookback in `[search]`, and query/date settings for OpenAlex or Crossref. Changing focus alone does not search a new field. Complete examples: [audio research](examples/audio.toml) and [molecular machine learning](examples/molecular-ml.toml).
+**Scoring interests and retrieval scope are separate.** Set arXiv categories and lookback in `[search]`, and query/date settings for OpenAlex or Crossref. Changing focus alone does not search a new field. Complete examples: [audio research](examples/audio.toml), [generative modelling and interpretability](examples/methods.toml), and [molecular machine learning](examples/molecular-ml.toml).
 
 After installing from the checkout with `uv pip install -e .` (example configs are not packaged in the wheel), run from the repository root:
 
@@ -80,6 +80,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-Integration passed 117 tests on each of Windows Python 3.11 and 3.14, built distributions, and exercised the wheel-installed offline CLI. Model and Zotero tests use mocks. These results do not establish hosted CI or live desktop compatibility.
+Validation passed 236 tests on each of Windows Python 3.11 and 3.14, plus offline CLI runs outside the repository from installed wheel and source distributions. Live checks covered OpenAlex and DOAJ fetches, real model scoring through both the chat and decision backends, real Zotero writes with repeat-run idempotence, read-only preview, and the `radar doctor` self-check. arXiv returned 403 to this network during validation, so that day's fetch was not exercised. See the [system check record](docs/system-check-2026-11-29.md) (Chinese). These results do not establish hosted CI, and Linux is still untested on real hardware.
 
 [Contributing](CONTRIBUTING.md) · [Usage](docs/usage.md) · [Alpha acceptance](docs/alpha-acceptance.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

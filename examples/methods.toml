@@ -1,0 +1,53 @@
+# Methods profile: generative modelling and interpretability.
+# Research interests and source queries are independent. No credentials belong here.
+#
+# Generative modelling and interpretability are treated as a research direction
+# in their own right, not merely as tools that appear inside audio papers.
+# Enable it alongside the audio profile when you follow both.
+[project]
+data_dir = "../data/methods"
+
+[sources.arxiv]
+enabled = true
+max_results = 200
+min_interval_sec = 3.0
+
+[search]
+categories = ["cs.LG", "cs.CL", "cs.AI"]
+lookback_days = 7
+
+[scoring]
+focus = "生成建模与可解释性方法：flow matching、扩散模型、单步或少步生成、不确定性量化，以及语言模型内部表征的分析与编辑（探针、激活编辑、因果追踪）；请说明方法本身的价值和证据不足之处"
+# Repeated scoring showed composites moving across tier boundaries, so draw
+# twice and flag anything close to a boundary. Raise to 3 for a firmer median
+# if your endpoint's rate limit allows three calls per paper.
+samples = 2
+decision_margin = 0.5
+# The local gateway rate-limits on cumulative tokens and sends no Retry-After.
+# Space calls out; lower this if your endpoint has generous quotas.
+min_interval = 20
+# Real scoring calls take about 20s here; keep headroom over that.
+timeout = 60
+
+[llm]
+model = "ecnu-max"
+base_url = "https://chat.ecnu.edu.cn/open/api/v1"
+api_key_env = "ECNU_API_KEY"
+
+[sources.openalex]
+enabled = false
+query = "flow matching generative model uncertainty quantification"
+max_results = 30
+page_size = 30
+api_key_env = "OPENALEX_API_KEY"
+
+[sources.crossref]
+enabled = false
+query = "flow matching interpretability language model representation"
+max_results = 30
+page_size = 30
+
+[zotero]
+base_url = "http://127.0.0.1:23119"
+library = "users/0"
+pdf_mode = "link"

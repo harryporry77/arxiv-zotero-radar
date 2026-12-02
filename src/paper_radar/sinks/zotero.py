@@ -17,6 +17,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from paper_radar.models import Paper, normalize_title
+from paper_radar.state.identity import normalize_doi
 
 _KEY = re.compile(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}")
 _ARXIV = r"(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*/\d{7})(?:v\d+)?"
@@ -105,8 +106,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _doi(value: str) -> str:
-    value = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value.strip(), flags=re.I)
-    return value.lower() if re.fullmatch(r"10\.\d{4,}/[^\s<>]+", value) else ""
+    return normalize_doi(value)
 
 
 def _arxiv(value: str) -> str:
@@ -144,6 +144,28 @@ def _identifier(row: dict) -> ZoteroIdentifier:
         if label.strip().lower() == "paper radar source":
             marker = value.strip()
     return ZoteroIdentifier(row["key"], row["version"], doi, arxiv, data.get("title", ""), marker)
+
+
+def _tls_url(url: str) -> str:
+    """Return the https form for an arXiv host; leave other URLs untouched."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return url
+    if parsed.scheme == "http" and parsed.hostname in _ARXIV_HOSTS:
+        return urlunsplit(("https", parsed.hostname, parsed.path, parsed.query, ""))
+    return url
+
+
+def _same_pdf_url(left, right) -> bool:
+    """Compare PDF URLs after normalizing arXiv http/https.
+
+    A library may already hold an attachment written before the TLS change, so
+    matching on the raw string would create a second attachment.
+    """
+    if not isinstance(left, str) or not isinstance(right, str) or not left or not right:
+        return False
+    return _tls_url(left) == _tls_url(right)
 
 
 def _pdf_url(url: str):
@@ -331,11 +353,13 @@ class ZoteroClient:
             )
             pdf_target = None  # (key, version, needs_link_mode_conversion)
             if pdf == "pending":
+                # Compare normalized URLs so a stored http attachment still matches
+                # a source that advertises https, and vice versa.
                 for key, row_version, child in child_data:
                     if child.get("itemType") != "attachment":
                         continue
                     stored = child.get("linkMode") in {"imported_url", "imported_file"}
-                    if child.get("url") != paper.pdf_url:
+                    if not _same_pdf_url(child.get("url"), paper.pdf_url):
                         # Remember the radar's own stored attachment so a later mode
                         # switch reuses it instead of creating a second one.
                         if stored and _has_tag(child, _PDF_TAG) and pdf_target is None:
@@ -392,7 +416,9 @@ class ZoteroClient:
             key, _ = self._write({
                 "itemType": "attachment", "parentItem": parent,
                 "linkMode": "imported_url" if store else "linked_url",
-                "title": "PDF", "url": url, "contentType": "application/pdf",
+                # arXiv advertises http links; store the TLS form so the attachment
+                # matches what the downloader uses and skips a redirect.
+                "title": "PDF", "url": _tls_url(url), "contentType": "application/pdf",
                 "tags": [{"tag": _PDF_TAG}],
             }, version)
         else:

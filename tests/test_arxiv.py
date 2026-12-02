@@ -82,3 +82,117 @@ def test_single_category_has_no_extra_parens():
 def test_empty_categories_rejected():
     with pytest.raises(ValueError):
         build_query(SearchConfig(categories=[]))
+
+
+# ---------------------------------------------------------------- 网络重试
+SAMPLE = Path(__file__).with_name("fixtures") / "arxiv_sample.xml"
+
+
+def _config(tmp_path):
+    from paper_radar.config import ArxivConfig, Config
+
+    return Config(
+        arxiv=ArxivConfig(max_results=2, min_interval_sec=0.0),
+        search=SearchConfig(categories=["eess.AS"], lookback_days=3),
+        root=tmp_path,
+    )
+
+
+def test_ssl_drop_is_retried(tmp_path, monkeypatch):
+    """A dropped TLS connection must not fail the whole run."""
+    import ssl
+    from urllib.error import URLError
+
+    from paper_radar.fetch import arxiv
+
+    calls = {"n": 0}
+    body = SAMPLE.read_bytes()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return body
+
+    def flaky(_request, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise URLError(ssl.SSLError("UNEXPECTED_EOF_WHILE_READING"))
+        return Response()
+
+    monkeypatch.setattr(arxiv.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(arxiv.time, "sleep", lambda _seconds: None)
+    papers = arxiv.fetch_arxiv(_config(tmp_path), sleep=False)
+    assert len(papers) == 2
+    assert calls["n"] == 2
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_retryable_status_is_retried(tmp_path, monkeypatch, status):
+    from urllib.error import HTTPError
+
+    from paper_radar.fetch import arxiv
+
+    calls = {"n": 0}
+    body = SAMPLE.read_bytes()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return body
+
+    def once(_request, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise HTTPError("https://export.arxiv.org/api/query", status, "busy", {}, None)
+        return Response()
+
+    monkeypatch.setattr(arxiv.urllib.request, "urlopen", once)
+    monkeypatch.setattr(arxiv.time, "sleep", lambda _seconds: None)
+    assert len(arxiv.fetch_arxiv(_config(tmp_path), sleep=False)) == 2
+    assert calls["n"] == 2
+
+
+def test_client_error_is_not_retried(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    from paper_radar.fetch import arxiv
+
+    calls = {"n": 0}
+
+    def permanent(_request, timeout=None):
+        calls["n"] += 1
+        raise HTTPError("https://export.arxiv.org/api/query", 400, "bad query", {}, None)
+
+    monkeypatch.setattr(arxiv.urllib.request, "urlopen", permanent)
+    monkeypatch.setattr(arxiv.time, "sleep", lambda _seconds: None)
+    with pytest.raises(HTTPError):
+        arxiv.fetch_arxiv(_config(tmp_path), sleep=False)
+    assert calls["n"] == 1
+
+
+def test_persistent_ssl_failure_raises_after_retries(tmp_path, monkeypatch):
+    from urllib.error import URLError
+
+    from paper_radar.fetch import arxiv
+
+    calls = {"n": 0}
+
+    def always(_request, timeout=None):
+        calls["n"] += 1
+        raise URLError(ConnectionResetError("reset"))
+
+    monkeypatch.setattr(arxiv.urllib.request, "urlopen", always)
+    monkeypatch.setattr(arxiv.time, "sleep", lambda _seconds: None)
+    with pytest.raises(URLError):
+        arxiv.fetch_arxiv(_config(tmp_path), sleep=False)
+    assert calls["n"] == arxiv._ARXIV_RETRIES + 1

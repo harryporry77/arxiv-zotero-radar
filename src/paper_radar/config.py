@@ -16,6 +16,7 @@ from .sinks.zotero import ZoteroConfig
 
 if TYPE_CHECKING:
     from .fetch.crossref import CrossrefConfig
+    from .fetch.doaj import DoajConfig
     from .fetch.openalex import OpenAlexConfig
 
 
@@ -56,9 +57,13 @@ class Config:
     root: Path = field(default_factory=Path.cwd)
     openalex: OpenAlexConfig | None = None
     crossref: CrossrefConfig | None = None
+    doaj: DoajConfig | None = None
     openalex_key_env: str = "OPENALEX_API_KEY"
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     zotero: ZoteroConfig = field(default_factory=ZoteroConfig)
+    # Opt-in: when true, a summary of the local library is sent with each
+    # scoring request. Off by default because it leaves the machine.
+    use_library_context: bool = False
 
     def resolve_data_dir(self) -> Path:
         return self.root / self.project.data_dir
@@ -83,6 +88,10 @@ def _value(value, annotation, label):
         valid = type(value) is date
     elif annotation == list[str]:
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
+    elif annotation == float | None:
+        valid = value is None or (
+            type(value) in (float, int) and math.isfinite(value)
+        )
     elif annotation is float:
         valid = type(value) in (float, int) and math.isfinite(value)
     elif annotation in (bool, int, str):
@@ -126,6 +135,7 @@ def load_config(path: Path | str | None = None) -> Config:
     """Load config.local.toml over config.toml, or read a single explicit file."""
     # The fetch package imports arxiv, which uses Config and SearchConfig.
     from .fetch.crossref import CrossrefConfig
+    from .fetch.doaj import DoajConfig
     from .fetch.openalex import OpenAlexConfig
 
     root = Path.cwd()
@@ -166,15 +176,20 @@ def load_config(path: Path | str | None = None) -> Config:
     zotero = ZoteroConfig(
         **_options(ZoteroConfig, _section(raw, "zotero"), "zotero", exclude=("local_key",)),
     )
+    use_library_context = _value(
+        _section(raw, "scoring").get("use_library_context", False), bool,
+        "scoring.use_library_context",
+    )
     return Config(
         project=project, arxiv=arxiv, search=search, llm=llm, root=root,
         openalex=_source(OpenAlexConfig, raw, "openalex", 100),
         crossref=_source(CrossrefConfig, raw, "crossref", 1000),
+        doaj=_source(DoajConfig, raw, "doaj", 100),
         openalex_key_env=_env_name(
             _section(raw, "sources", "openalex").get("api_key_env", "OPENALEX_API_KEY"),
             "sources.openalex.api_key_env",
         ),
-        scoring=scoring, zotero=zotero,
+        scoring=scoring, zotero=zotero, use_library_context=use_library_context,
     )
 
 
