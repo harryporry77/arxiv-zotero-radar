@@ -20,6 +20,7 @@ radar --config config.local.toml run --score --zotero --apply
 
 - `fetch` 保留 arXiv 和原 JSON 格式，包含 `generated_at`、`count` 和 `papers`。arXiv 禁用、抓取失败或结果为空时返回 1。
 - `doctor` 检查代理、数据源、Zotero 与模型服务，只读，全部必需项通过时返回 0，否则返回 1。详见下文「网络与代理」。
+- `run` 结束时在终端打印简报：分档统计、写入条数、每篇的分数与档位、来源错误，以及完整简报和数据快照的路径。详细内容仍写入 Markdown 文件。
 - `run` 默认从启用的数据源抓取，生成 JSON 和中文 Markdown。使用 `--offline XML` 时，候选全部来自本地 Atom 文件。只有带上 `--score` 才会访问模型。带上 `--zotero` 会读取明确配置的本地 Zotero 库，带上 `--zotero --apply` 会执行同步。运行离线样例时，单独的 `--offline` 不访问数据源、模型或 Zotero。
 - 默认运行和 Zotero 预览可以生成报告。加上 `--apply` 才会提交完成状态并缓存成功评分。缺少模型密钥、评分失败和需要评分但缺少摘要的候选会保留在报告里，供后续处理。省略 `--score` 时，未评分是正常结果。
 - `run` 返回 0 表示已完成请求的报告与处理，或已生成请求的预览。有效查询返回零篇时仍生成报告并返回 0。数据源失败、评分待处理、Zotero 审核或同步待处理、配置或文件错误会返回 1。部分失败时仍报告健康来源和候选。命令行语法错误由 argparse 返回 2。

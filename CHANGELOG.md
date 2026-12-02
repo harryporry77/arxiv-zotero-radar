@@ -27,6 +27,7 @@
 - Archive only scores that reached the library, so brief and ignored papers stay eligible after thresholds or focus change; add `--reconsider`.
 - Cache successful scores in preview runs as well, so reruns reuse them instead of paying twice.
 - Cap retained run snapshots with `project.keep_reports` (default 200).
+- Print a readable run summary to the terminal: tier counts, per-paper score and outcome, and paths to the full artifacts.
 - Document the alpha feature status, contribution process, roadmap, and release checks.
 - Add Linux and Windows CI for Python 3.11 and 3.14, with tests, lint, and package installation smoke checks.
 
