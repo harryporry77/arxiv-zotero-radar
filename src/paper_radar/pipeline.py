@@ -56,6 +56,10 @@ class RunResult:
     source_errors: dict[str, str]
     pending: int
     zotero_error: str
+    # Per-candidate outcome, in candidate order, for the console summary.
+    entries: tuple[dict, ...] = ()
+    written: int = 0
+    brief_text: str = ""
 
 
 def _configured_proxy() -> str:
@@ -309,6 +313,8 @@ def run_pipeline(
         "zotero_complete": "Zotero 已完成",
     }
     position = {id(paper): index for index, paper in enumerate(papers, 1)}
+    entries: list[dict] = []
+    written = 0
     for members, result in zip(groups.values(), scored, strict=True):
         representative = members[0]
         sync = None
@@ -355,6 +361,18 @@ def run_pipeline(
         brief_notes.append(
             f"- 报告记录 {records} · {labels[status]}{actions}{pdf_note}{detail}"
         )
+        written_here = bool(sync and sync.completed)
+        if written_here:
+            written += 1
+        entries.append({
+            "title": representative.title,
+            "record": records,
+            "status": status,
+            "composite": result.composite,
+            "decision": result.decision,
+            "written": written_here,
+            "note": f"{actions}{pdf_note}{detail}".strip(" ·"),
+        })
     if already_complete:
         records = "、".join(str(position[id(paper)]) for paper in already_complete)
         brief_notes.append(f"- 报告记录 {records} · 此工作流已完成")
@@ -382,4 +400,7 @@ def run_pipeline(
     }, data_dir, markdown=brief, keep=config.project.keep_reports)
     if state is not None:
         state.mark_success(complete, dry_run=not apply)
-    return RunResult(path, len(papers), errors, pending, zotero_error)
+    return RunResult(
+        path, len(papers), errors, pending, zotero_error,
+        entries=tuple(entries), written=written, brief_text=brief,
+    )

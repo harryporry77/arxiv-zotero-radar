@@ -13,6 +13,7 @@ from .config import Config, load_config
 from .doctor import render, run_checks
 from .pipeline import discover, run_pipeline
 from .sinks import json_out
+from .sinks.console import RunSummary, render_summary
 
 
 def _show_source_errors(errors: dict[str, str]) -> None:
@@ -45,7 +46,10 @@ def cmd_run(args: argparse.Namespace, config: Config) -> int:
         config, offline=args.offline, score=args.score, zotero=args.zotero, apply=args.apply,
         reconsider=getattr(args, "reconsider", False),
     )
-    print(f"{result.count} 条候选记录 -> {result.path} + {result.path.with_suffix('.md')}")
+    summary = RunSummary.from_run(result, zotero_requested=args.zotero)
+    print(render_summary(summary))
+    # Keep machine-readable failures on stderr so scripts and older callers that
+    # only read stderr still see them.
     _show_source_errors(result.source_errors)
     if result.zotero_error:
         print(f"Zotero: {result.zotero_error}", file=sys.stderr)
