@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0a1 — unreleased
 
 - Add OpenAlex and Crossref sources, normalized identifiers, conservative deduplication, and explicit success tracking.
 - Add configurable research interests, optional three-axis model scoring, validated caching, and Chinese Markdown briefs.
@@ -24,6 +24,9 @@
 - Add a DOAJ source for open-access journal articles, with full abstracts and DOI-based cross-source deduplication.
 - Add a `decision` scoring backend using the structured SystemOne endpoint; it returns identical results across repeated calls and reports per-level confidence.
 - Make tier thresholds configurable via `note_threshold`, `review_threshold`, and `brief_threshold`.
+- Archive only scores that reached the library, so brief and ignored papers stay eligible after thresholds or focus change; add `--reconsider`.
+- Cache successful scores in preview runs as well, so reruns reuse them instead of paying twice.
+- Cap retained run snapshots with `project.keep_reports` (default 200).
 - Document the alpha feature status, contribution process, roadmap, and release checks.
 - Add Linux and Windows CI for Python 3.11 and 3.14, with tests, lint, and package installation smoke checks.
 

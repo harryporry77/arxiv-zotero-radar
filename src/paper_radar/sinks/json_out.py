@@ -18,8 +18,30 @@ def _replace_text(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
-def write_reports(payload: dict, data_dir: Path, *, markdown: str | None = None) -> Path:
-    """Write a unique JSON snapshot, an optional paired brief, and latest copies."""
+def _prune(runs_dir: Path, keep: int) -> None:
+    """Delete the oldest snapshots beyond `keep` pairs.
+
+    Each run writes a JSON/Markdown pair, so an unpruned directory grows without
+    bound. Only files this writer creates are considered, and `keep < 1` leaves
+    everything alone.
+    """
+    if keep < 1:
+        return
+    # Sort by modification time: two runs can share a second, and the random
+    # suffix makes the filename order meaningless within that second.
+    snapshots = sorted(runs_dir.glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    for stale in snapshots[:-keep]:
+        stale.unlink(missing_ok=True)
+        stale.with_suffix(".md").unlink(missing_ok=True)
+
+
+def write_reports(
+    payload: dict, data_dir: Path, *, markdown: str | None = None, keep: int = 200,
+) -> Path:
+    """Write a unique JSON snapshot, an optional paired brief, and latest copies.
+
+    `keep` caps how many timestamped snapshots remain; 0 disables pruning.
+    """
     now = datetime.now(UTC)
     payload = {"generated_at": now.isoformat(timespec="seconds"), **payload}
     json_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
@@ -34,6 +56,7 @@ def write_reports(payload: dict, data_dir: Path, *, markdown: str | None = None)
             handle.write(markdown)
         _replace_text(data_dir / "latest.md", markdown)
     _replace_text(data_dir / "latest.json", json_text)
+    _prune(runs_dir, keep)
     return path
 
 

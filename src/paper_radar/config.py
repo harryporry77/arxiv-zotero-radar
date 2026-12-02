@@ -46,6 +46,9 @@ class LLMConfig:
 @dataclass(slots=True)
 class ProjectConfig:
     data_dir: str = "data"
+    # Keep the most recent N run snapshots. Each run writes a JSON/Markdown
+    # pair, so without a cap the directory grows without bound. 0 disables it.
+    keep_reports: int = 200
 
 
 @dataclass(slots=True)
@@ -166,6 +169,8 @@ def load_config(path: Path | str | None = None) -> Config:
         raise ValueError("检查 search.categories 和 search.lookback_days")
     if not project.data_dir.strip() or not llm.model.strip():
         raise ValueError("project.data_dir 和 llm.model 不能为空")
+    if not 0 <= project.keep_reports <= 100000:
+        raise ValueError("project.keep_reports 必须在 0 到 100000 之间")
 
     scoring = ScoringConfig(
         model=llm.model,

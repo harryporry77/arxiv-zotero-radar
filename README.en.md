@@ -4,16 +4,19 @@
 
 A local literature radar with configurable research interests: discover papers, deduplicate them, optionally score them, produce Chinese briefs, and incrementally organize them in Zotero. Audio research is the default example; the pipeline is not restricted to a discipline.
 
-**Status: alpha development.** The features below are implemented. Live Zotero writes, live scoring-provider interoperability, and hosted CI still require separate acceptance checks; this is not a stable release announcement.
+**Status: alpha.** The features below are implemented and verified locally. Linux and hosted CI have not run on real hardware, and live results depend on network and account access.
 
 | Feature | Current scope |
 | --- | --- |
-| arXiv, OpenAlex, Crossref | Configurable sources; only arXiv enabled by default |
-| Deduplication and state | Identifier-first matching, conservative title matching, success-only completion |
-| Three-axis scoring | Relevance, method transferability, novelty; opt in with `--score` |
+| arXiv, OpenAlex, Crossref, DOAJ | Configurable sources, usable in combination; only arXiv enabled by default |
+| Deduplication and state | Identifier-first matching, conservative title matching; only work that reached the library is archived |
+| Three-axis scoring | Relevance, method transferability, novelty; two backends; opt in with `--score` |
+| Decision reasoning | Explains how the composite was reached, which dimension led, and which tier it fell into |
+| Library-aware scoring | Optionally sends a summary of the local library to tell continuation from a new direction; off by default |
 | JSON and Chinese Markdown | Offline operation, visible unscored candidates and errors |
-| Zotero | Preview by default; explicit apply; recovery covered with fake-server tests |
+| Zotero | Preview by default; explicit apply; parents, tags, analysis notes, and PDF attachments |
 | PDF attachments | Linked URL by default; stored downloads currently limited to direct arXiv PDFs |
+| Environment check | `radar doctor` checks proxy, sources, Zotero, and the model endpoint in one pass |
 
 ## Install and try offline
 

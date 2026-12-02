@@ -379,7 +379,7 @@ def run_pipeline(
         "zotero_requested": zotero,
         "zotero_error": zotero_error,
         "pending": pending,
-    }, data_dir, markdown=brief)
+    }, data_dir, markdown=brief, keep=config.project.keep_reports)
     if state is not None:
         state.mark_success(complete, dry_run=not apply)
     return RunResult(path, len(papers), errors, pending, zotero_error)
