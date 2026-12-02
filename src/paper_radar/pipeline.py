@@ -246,6 +246,7 @@ def run_pipeline(
     score: bool = False,
     zotero: bool = False,
     apply: bool = False,
+    reconsider: bool = False,
 ) -> RunResult:
     """Write reports for all candidates and commit completed identities on apply."""
     papers, errors = discover(config, offline)
@@ -254,7 +255,7 @@ def run_pipeline(
         None, "",
     )
     state = None
-    if not zotero or destination is not None:
+    if (not zotero or destination is not None) and not reconsider:
         state = workflow_state(
             config, offline=offline is not None, score=score,
             zotero_server_id=destination.server_id if destination else "",
@@ -274,7 +275,10 @@ def run_pipeline(
         except (OSError, ValueError):
             library_error = "无法读取本地文库，本轮按未启用文库上下文处理。"
     scored = score_papers(
-        active, scoring, cache_dir=data_dir / "score-cache", write_cache=apply,
+        # Cache successful scores even in preview: the cache only holds model
+        # output, never library or completion state, and skipping it makes every
+        # preview rerun pay for the same calls again.
+        active, scoring, cache_dir=data_dir / "score-cache", write_cache=True,
         library_context=library_context,
     ) if score else [
         ScoreResult(paper.source, paper.source_id, "unscored", detail="本次未请求评分")
@@ -327,7 +331,11 @@ def run_pipeline(
         if status in {"score_pending", "zotero_pending"}:
             pending += 1
         elif status in {"reported", "zotero_complete"}:
-            complete.extend(members)
+            # Only archive work that actually landed somewhere. A brief-only or
+            # ignored paper has not been acted on, so it must stay eligible for
+            # a later run after thresholds or the focus change.
+            if not score or result.decision in {"library_note", "library_review"}:
+                complete.extend(members)
         for paper in members:
             reports[id(paper)] = {
                 "representative": [representative.source, representative.source_id],

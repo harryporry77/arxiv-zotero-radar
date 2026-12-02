@@ -43,6 +43,7 @@ def cmd_run(args: argparse.Namespace, config: Config) -> int:
         config = replace(config, use_library_context=True)
     result = run_pipeline(
         config, offline=args.offline, score=args.score, zotero=args.zotero, apply=args.apply,
+        reconsider=getattr(args, "reconsider", False),
     )
     print(f"{result.count} 条候选记录 -> {result.path} + {result.path.with_suffix('.md')}")
     _show_source_errors(result.source_errors)
@@ -77,6 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--library-context", action="store_true",
         help="评分时附带本地 Zotero 文库摘要（标题、标签、收藏夹名，不含摘要）",
+    )
+    run.add_argument(
+        "--reconsider", action="store_true",
+        help="忽略完成状态，重新处理全部候选（已评分论文仍会用缓存，不重复花费）",
     )
     return parser
 

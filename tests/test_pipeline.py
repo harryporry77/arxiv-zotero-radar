@@ -118,7 +118,9 @@ def test_m5_pipeline_preview_apply_recovery_and_idempotence(
     assert not fake.rows
     assert all(request[0] == "GET" for request in fake.requests)
     assert not (tmp_path / "data/state").exists()
-    assert not (tmp_path / "data/score-cache").exists()
+    # Successful scores are cached even in preview so reruns do not pay twice;
+    # the cache holds model output only, never library or completion state.
+    assert len(list((tmp_path / "data/score-cache").glob("*.json"))) == 2
     assert {entry["status"] for entry in _report(tmp_path)["processing"]} == {"zotero_preview"}
 
     # Fail only the first note; the other representative can commit independently.
@@ -152,7 +154,9 @@ def test_m5_pipeline_preview_apply_recovery_and_idempotence(
     posts = sum(request[0] == "POST" for request in fake.requests)
     assert _run(config, *flags, "--apply") == 0
     assert sum(request[0] == "POST" for request in fake.requests) == posts
-    assert mode["requests"] == 4  # Two preview requests and two initial apply requests.
+    # Two preview calls populate the cache, so the first apply reuses it and
+    # the second apply is skipped by completion state entirely.
+    assert mode["requests"] == 2
 
     files = [
         *(tmp_path / "data/state").glob("*.sqlite3"),
@@ -318,3 +322,52 @@ def test_m5_pipeline_custom_focus_reaches_model_and_rotates_cache(tmp_path, m5_m
     assert mode["focus"] == [focus for focus in focuses for _ in range(2)]
     assert len(list((tmp_path / "data/state").glob("*.sqlite3"))) == 2
     assert len(list((tmp_path / "data/score-cache").glob("*.json"))) == 4
+
+
+@pytest.mark.parametrize(("score_value", "archived"), [
+    (10, True),   # library_note
+    (8, True),    # library_review (composite ~7.6)
+    (7, False),   # brief
+    (1, False),   # ignore
+])
+def test_only_actionable_scores_are_archived(tmp_path, m5_model, score_value, archived):
+    """A brief-only or ignored paper must stay eligible for a later run."""
+    mode, url = m5_model
+    mode["scores"] = (score_value, score_value, score_value)
+    config = tmp_path / "config.toml"
+    config.write_text(_settings(url), encoding="utf-8")
+    assert _run(config, "--score", "--apply") == 0
+    first = _report(tmp_path)
+    assert first["pending"] == 0
+
+    state_files = list((tmp_path / "data/state").glob("*.sqlite3"))
+    if archived:
+        assert state_files, "an actionable score should be archived"
+        assert _run(config, "--score", "--apply") == 0
+        assert {e["status"] for e in _report(tmp_path)["processing"]} == {"already_complete"}
+    else:
+        assert not state_files, "a non-actionable score must not be archived"
+        # It reappears on the next run...
+        assert _run(config, "--score", "--apply") == 0
+        second = _report(tmp_path)
+        assert second["processing"][0]["status"] != "already_complete"
+        # ...but the cached score means no second model call.
+        assert mode["requests"] == 2
+
+
+def test_reconsider_ignores_completion_state(tmp_path, m5_model):
+    mode, url = m5_model
+    mode["scores"] = (10, 10, 10)
+    config = tmp_path / "config.toml"
+    config.write_text(_settings(url), encoding="utf-8")
+    assert _run(config, "--score", "--apply") == 0
+    before = mode["requests"]
+    assert _run(config, "--score", "--apply") == 0
+    assert {e["status"] for e in _report(tmp_path)["processing"]} == {"already_complete"}
+    assert mode["requests"] == before
+
+    assert _run(config, "--score", "--apply", "--reconsider") == 0
+    statuses = {e["status"] for e in _report(tmp_path)["processing"]}
+    assert "already_complete" not in statuses
+    # The cache still prevents a second paid call.
+    assert mode["requests"] == before
