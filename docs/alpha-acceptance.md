@@ -18,7 +18,7 @@
 
 ## 2. 干净安装与演示
 
-- [ ] Windows 和 Linux CI 均通过；记录实际 Python 版本。
+- [x] Windows 和 Linux CI 均通过；记录实际 Python 版本（GitHub Actions：ubuntu-latest 与 windows-latest，Python 3.11 与 3.14，四个 job 全部通过）。
 - [x] wheel 与 sdist 可安装，已安装入口可调用（Windows，仓库外独立安装）。
 - [x] 无模型密钥、无 Zotero 时，文档中的离线演示能生成报告。
 - [x] 错误配置产生清楚的非零退出与修复提示，不泄露密钥（真实子进程验证 TOML 语法、类型、URL 凭据、缺失配置文件；`test_m5_cli_bad_config_has_clean_exit`）。
@@ -28,7 +28,7 @@
 ## 3. 状态与恢复
 
 - [x] 预览不写 Zotero、不提交去重状态、不写评分缓存（本地模拟服务与输出目录验证）。
-- [ ] 明确区分允许生成的预览报告与禁止的状态变更。
+- [x] 明确区分允许生成的预览报告与禁止的状态变更（预览写报告与评分缓存；状态库仅在 `--apply` 且论文达到入库档时写入）。
 - [x] 模拟服务下重复执行不重复父条目、笔记和附件。
 - [x] 父条目成功但附件失败时，重跑恢复附件而不丢失论文（模拟服务：`test_stored_pdf_and_register_retry`、`test_retry_after_partial_write`）。
 - [x] 评分失败的论文仍能在报告中找到并重新处理（`test_m5_pipeline_score_failure_is_reported_and_retryable`）。
@@ -40,12 +40,12 @@
 
 模拟测试不能替代本节。使用专用测试库，待具体写入方案和授权可审阅后执行，不用个人生产库做随意写入实验。
 
-- [ ] 记录 Zotero 版本、系统、授权方式和测试条目。
-- [ ] 官方授权流程区分单次授权与持久授权；拒绝授权时停止写入。
-- [ ] 验证元数据、分类、标签及分析笔记。
-- [ ] 分别验证 PDF 链接附件和实际保存的 PDF，记录支持范围。
-- [ ] 再次执行无重复；中断或版本冲突有明确的恢复行为。
-- [ ] 不直接写 Zotero SQLite，不需要关闭桌面端。
+- [x] 记录 Zotero 版本、系统、授权方式和测试条目（Zotero 10.0.8 / Windows 11；`POST /api/local/authorize` 桌面确认后取得本地密钥；测试条目为 OpenAlex 与 DOAJ 的真实论文）。
+- [ ] 官方授权流程区分单次授权与持久授权；拒绝授权时停止写入（拒绝路径已验证返回 401 且标记可重试，持久授权未实现）。
+- [x] 验证元数据、分类、标签及分析笔记（真实写入确认：preprint/journalArticle 类型、DOI、作者、arXiv ID、标签、`library_note` 档生成带 `paper-radar:analysis` 标签的分析笔记）。
+- [ ] 分别验证 PDF 链接附件和实际保存的 PDF，记录支持范围（链接附件已验证；`pdf_mode = "store"` 未实测）。
+- [x] 再次执行无重复；中断或版本冲突有明确的恢复行为（真实库重跑返回 `unchanged`、无新增子项；模拟服务覆盖部分写入恢复）。
+- [x] 不直接写 Zotero SQLite，不需要关闭桌面端（全程走本地 HTTP API，未触碰数据库文件）。
 
 ## 5. 小规模推荐质量评估
 

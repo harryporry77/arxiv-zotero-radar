@@ -4,7 +4,7 @@
 
 A local literature radar with configurable research interests: discover papers, deduplicate them, optionally score them, produce Chinese briefs, and incrementally organize them in Zotero. Audio research is the default example; the pipeline is not restricted to a discipline.
 
-**Status: alpha.** The features below are implemented and verified locally. Linux and hosted CI have not run on real hardware, and live results depend on network and account access.
+**Status: alpha.** The features below are implemented and verified locally and in hosted CI (Windows and Linux, Python 3.11 and 3.14). Live results still depend on network, proxy, and account quotas.
 
 | Feature | Current scope |
 | --- | --- |
