@@ -35,9 +35,36 @@ jobs:
       - run: uv run --no-project ruff check .
       - run: uv build --no-sources
       - name: Install and smoke-test each distribution
+        # Two things used to break here on Windows:
+        #  - running inside the checkout let uv read this project's own config,
+        #  - a glob that matched nothing threw instead of failing clearly.
+        # So: work in a temp dir, look the files up explicitly, and report which
+        # one failed.
         run: |
-          foreach ($pattern in ('*.whl', '*.tar.gz')) {
-            $artifact = (Get-Item "dist/$pattern").FullName
+          $repo = (Get-Location).Path
+          $dist = Join-Path $repo "dist"
+          Write-Host "dist contents:"
+          Get-ChildItem $dist | Format-Table Name, Length | Out-String | Write-Host
+
+          $artifacts = @(
+            (Get-ChildItem $dist -Filter "*.whl" | Select-Object -First 1).FullName
+            (Get-ChildItem $dist -Filter "*.tar.gz" | Select-Object -First 1).FullName
+          )
+          if ($artifacts -contains $null) {
+            Write-Host "::error::missing build artifact; dist does not hold both a wheel and an sdist"
+            exit 1
+          }
+
+          $sandbox = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force -Path $sandbox | Out-Null
+          Set-Location $sandbox
+          foreach ($artifact in $artifacts) {
+            Write-Host "::group::smoke test $(Split-Path $artifact -Leaf)"
             uv run --isolated --no-project --with "$artifact" radar --help
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($code -ne 0) {
+              Write-Host "::error::radar --help failed for $(Split-Path $artifact -Leaf) (exit $code)"
+              exit $code
+            }
           }
