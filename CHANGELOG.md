@@ -14,7 +14,7 @@
 - Treat malformed or corrupt completion state and Zotero tag data as explicit errors instead of crashes.
 - Share DOI normalization between deduplication and Zotero: strip URL query/fragment decorations while preserving raw DOI suffix punctuation and avoiding repeated percent-decoding.
 - Handle absent abstracts throughout reporting, reject invalid completion-state field types, tolerate oversized Crossref date integers, and percent-encode DOI suffix characters in generated Crossref fallback URLs.
-- Verify 205 tests on Windows Python 3.11 and 3.14, installed wheel/sdist offline runs, live arXiv/Crossref/OpenAlex discovery, and read-only desktop Zotero preview.
+- Verify 260 tests on Windows Python 3.11 and 3.14, installed wheel/sdist offline runs, live arXiv/Crossref/OpenAlex discovery, and read-only desktop Zotero preview.
 - Add `scoring.samples`, `scoring.temperature`, and `scoring.decision_margin` after live runs showed repeated scoring crossing a tier boundary; borderline scores are flagged but decisions are unchanged.
 - Retry transient arXiv failures (5xx, 429, dropped TLS) instead of failing the whole run, and explain HTTP 429 as a sampling/rate-limit issue.
 - Add `scoring.min_interval` pacing and a 15-second floor for rate limits without `Retry-After`; raise the default scoring timeout to 60s after real responses took ~20s.

@@ -83,6 +83,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-Validation passed 236 tests on each of Windows Python 3.11 and 3.14, plus offline CLI runs outside the repository from installed wheel and source distributions. Live checks covered OpenAlex and DOAJ fetches, real model scoring through both the chat and decision backends, real Zotero writes with repeat-run idempotence, read-only preview, and the `radar doctor` self-check. arXiv returned 403 to this network during validation, so that day's fetch was not exercised. See the [system check record](docs/system-check-2026-11-29.md) (Chinese). These results do not establish hosted CI, and Linux is still untested on real hardware.
+Validation passed 260 tests on each of Windows Python 3.11 and 3.14, plus offline CLI runs outside the repository from installed wheel and source distributions. Live checks covered OpenAlex and DOAJ fetches, real model scoring through both the chat and decision backends, real Zotero writes with repeat-run idempotence, read-only preview, and the `radar doctor` self-check. arXiv returned 403 to this network during validation, so that day's fetch was not exercised. These results do not establish hosted CI, and Linux is still untested on real hardware.
 
 [Contributing](CONTRIBUTING.md) · [Usage](docs/usage.md) · [Alpha acceptance](docs/alpha-acceptance.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

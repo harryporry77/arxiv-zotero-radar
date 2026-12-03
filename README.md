@@ -87,6 +87,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-已在 Windows Python 3.11/3.14 各通过 236 项测试，并在仓库外验证 wheel 与源码包安装后的离线入口。真实环境验证包括：OpenAlex 与 DOAJ 小批抓取、真实模型评分（chat 与 decision 两种后端）、真实 Zotero 写入与重复运行幂等、只读预览与 `radar doctor` 自检。arXiv 在验证期间对该网络返回 403，未完成当日抓取。详见[系统检查记录](docs/system-check-2026-11-29.md)；本地结果不代表托管 CI，Linux 仍未经实机验证。
+已在 Windows Python 3.11/3.14 各通过 260 项测试，并在仓库外验证 wheel 与源码包安装后的离线入口。真实环境验证包括：OpenAlex 与 DOAJ 小批抓取、真实模型评分（chat 与 decision 两种后端）、真实 Zotero 写入与重复运行幂等、只读预览与 `radar doctor` 自检。arXiv 在验证期间对该网络返回 403，未完成当日抓取。本地结果不代表托管 CI，Linux 仍未经实机验证。
 
 [贡献指南](CONTRIBUTING.md) · [使用手册](docs/usage.md) · [Alpha 验收](docs/alpha-acceptance.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.md) · [MIT 许可](LICENSE)
