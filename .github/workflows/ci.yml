@@ -59,12 +59,17 @@ jobs:
           New-Item -ItemType Directory -Force -Path $sandbox | Out-Null
           Set-Location $sandbox
           foreach ($artifact in $artifacts) {
-            Write-Host "::group::smoke test $(Split-Path $artifact -Leaf)"
-            uv run --isolated --no-project --with "$artifact" radar --help
+            $leaf = Split-Path $artifact -Leaf
+            Write-Host "::group::smoke test $leaf"
+            $out = & uv run --isolated --no-project --with "$artifact" radar --help 2>&1
             $code = $LASTEXITCODE
+            $out | Out-String | Write-Host
             Write-Host "::endgroup::"
             if ($code -ne 0) {
-              Write-Host "::error::radar --help failed for $(Split-Path $artifact -Leaf) (exit $code)"
+              # Surface the tail of the failure; the console encoding on Windows
+              # can mangle CJK output, so also report the exit code plainly.
+              $tail = ($out | Select-Object -Last 8) -join " / "
+              Write-Host "::error::radar --help failed for $leaf (exit $code): $tail"
               exit $code
             }
           }

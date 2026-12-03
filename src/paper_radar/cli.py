@@ -90,7 +90,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _tolerate_narrow_console() -> None:
+    """Keep CJK output from crashing on a console that cannot encode it.
+
+    Windows defaults to a legacy code page (cp1252, cp936, …) when the locale
+    has not been switched to UTF-8. Printing Chinese help or a brief then raises
+    UnicodeEncodeError and the CLI dies before doing anything. Replacing
+    unrepresentable characters is better than a traceback; on a UTF-8 console
+    this is a no-op.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="replace")
+        except (ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _tolerate_narrow_console()
     args = build_parser().parse_args(argv)
     try:
         config = load_config(args.config)
