@@ -6,12 +6,16 @@ from threading import Thread
 
 import pytest
 
+from paper_radar import pipeline
 from paper_radar.cli import main
 from paper_radar.config import load_config
 from paper_radar.fetch import arxiv, openalex
 from paper_radar.models import Author, Paper
+from paper_radar.notes import NoteResult
 from paper_radar.pipeline import workflow_state
+from paper_radar.scoring import ScoreResult
 from paper_radar.sinks import json_out
+from test_notes import SECTIONS
 from test_zotero import zotero as zotero
 
 ATOM = Path(__file__).with_name("fixtures") / "arxiv_sample.xml"
@@ -84,6 +88,60 @@ def _run(config, *flags):
 
 def _report(tmp_path):
     return json.loads((tmp_path / "data/latest.json").read_text(encoding="utf-8"))
+
+
+def test_notes_run_syncs_reading_note_with_paper(tmp_path, monkeypatch, zotero):
+    fake, zotero_url = zotero
+    monkeypatch.setenv("ZOTERO_LOCAL_API_KEY", "FakeLocalKey")
+    monkeypatch.setenv("M5_MODEL_KEY", "fake-model-key")
+    notes_by_source = {}
+
+    def generate(paper, scoring, config, **kwargs):
+        assert scoring.api_key == "fake-model-key"
+        notes_by_source[paper.source_id] = SECTIONS
+        return NoteResult(
+            paper.source, paper.source_id, "generated", path="note.md", sections=SECTIONS,
+        )
+
+    monkeypatch.setattr(pipeline, "generate_note", generate)
+    monkeypatch.setattr(pipeline, "score_papers", lambda papers, config, **kwargs: [
+        ScoreResult(
+            paper.source, paper.source_id, "scored", relevance=10, transferable=10,
+            novelty=10, reasons={name: "test reason" for name in (
+                "relevance", "transferable", "novelty",
+            )}, composite=10, model=config.model,
+        )
+        for paper in papers
+    ])
+    config = tmp_path / "config.toml"
+    config.write_text(_settings("http://127.0.0.1:1", zotero_url=zotero_url), encoding="utf-8")
+    assert _run(config, "--score", "--notes", "--zotero", "--apply") == 0
+    report = _report(tmp_path)
+    assert report["pending"] == 0
+    assert len(notes_by_source) == 2
+    notes = [
+        row["data"] for row in fake.rows.values()
+        if row["data"].get("itemType") == "note"
+        and any(tag["tag"] == "paper-radar:reading-note" for tag in row["data"].get("tags", []))
+    ]
+    assert len(notes) == 2
+    for entry in report["processing"]:
+        assert entry["note"]["status"] == "generated"
+        assert entry["zotero"]["status"] == "applied"
+        assert "create_reading_note" in entry["zotero"]["actions"]
+    for note in notes:
+        assert note["tags"] == [{"tag": "paper-radar:reading-note"}]
+        assert "<h1>" in note["note"]
+        assert note["parentItem"] in {
+            row["key"] for row in fake.rows.values() if row["data"].get("itemType") == "preprint"
+        }
+
+    assert _run(config, "--score", "--notes", "--zotero", "--apply", "--reconsider") == 0
+    assert len([
+        row for row in fake.rows.values()
+        if row["data"].get("itemType") == "note"
+        and any(tag["tag"] == "paper-radar:reading-note" for tag in row["data"].get("tags", []))
+    ]) == 2
 
 
 @pytest.mark.parametrize("failure", ["malformed", "unavailable", "disconnect"])

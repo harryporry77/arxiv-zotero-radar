@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -8,7 +9,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from paper_radar.models import Author, Paper
-from paper_radar.sinks.zotero import ZoteroClient, ZoteroConfig
+from paper_radar.sinks.zotero import (
+    ZoteroClient,
+    ZoteroConfig,
+    _reading_note_html,
+    _refresh_reading_note_html,
+)
 
 TOKEN = "T" * 32
 PDF = b"%PDF-1.4\n\xfe\x00\n%%EOF\n"
@@ -226,6 +232,136 @@ def test_preview_pagination_and_apply(zotero):
     repeat = client.sync_paper(paper(), apply=True, **options)
     assert repeat.status == "unchanged" and repeat.pdf == "linked"
     assert sum(request[0] == "POST" for request in fake.requests) == 3
+
+
+def test_reading_note_is_created_once_and_separate_from_analysis(zotero):
+    fake, url = zotero
+    client = ZoteroClient(ZoteroConfig(url, local_key="FakeLocalKey"))
+    reading = "# Reading notes\n\n## Method\n- Causal encoder\n\n> AI assisted"
+    preview = client.sync_paper(paper(), classification="library_review", reading_note=reading)
+    assert preview.actions == ("create_parent", "create_reading_note", "link_pdf")
+    assert all(method == "GET" for method, *_ in fake.requests)
+
+    result = client.sync_paper(
+        paper(), apply=True, classification="library_review", reading_note=reading,
+    )
+    assert result.completed
+    reading_row = next(
+        row for row in fake.rows.values()
+        if any(tag["tag"] == "paper-radar:reading-note" for tag in row["data"].get("tags", []))
+    )
+    assert reading_row["data"]["parentItem"] == result.item_key
+    assert "<h1>Reading notes</h1>" in reading_row["data"]["note"]
+    assert "<li>Causal encoder</li>" in reading_row["data"]["note"]
+    assert "<blockquote>AI assisted</blockquote>" in reading_row["data"]["note"]
+
+    # Analysis and reading notes coexist; repeating does not duplicate either.
+    analysis = client.sync_paper(
+        paper(), apply=True, classification="library_review", note="analysis", reading_note=reading,
+    )
+    assert analysis.completed
+    assert "create_note" in analysis.actions
+    posts = sum(request[0] == "POST" for request in fake.requests)
+    repeat = client.sync_paper(
+        paper(), apply=True, classification="library_review", note="analysis", reading_note=reading,
+    )
+    assert repeat.status == "unchanged"
+    assert sum(request[0] == "POST" for request in fake.requests) == posts
+    assert Counter(row["data"]["itemType"] for row in fake.rows.values()) == {
+        "preprint": 1, "note": 2, "attachment": 1,
+    }
+
+
+def _note_with_affiliations(summary="未找到可确认的作者单位。"):
+    return (
+        "# Reading notes\n\n- 来源：arxiv / 2401.12345v1\n- 作者：Yifan Cheng\n"
+        "- 发布日期：2024-01-03\n- DOI：10.1234/example\n- arXiv：2401.12345\n"
+        "- 链接：https://example.org/paper\n"
+        "- 笔记模型：ecnu-max\n- 证据范围：仅依据摘要。\n\n"
+        + (
+            "## 作者单位统计\n\n" + summary + "\n\n"
+            "- 已匹配 0 / 1 位作者；1 位未注明。\n"
+            "- 统计口径：按单位去重并统计对应作者人数；单位缺失时不猜测。\n\n"
+            "### 作者与单位\n\n- Yifan Cheng：未注明\n\n"
+            if summary is not None else ""
+        )
+        + "## 一句话概括\n\n- 保留这段手工润色。\n"
+    )
+
+
+def test_reading_note_affiliation_refresh_preserves_other_edits(zotero):
+    fake, url = zotero
+    client = ZoteroClient(ZoteroConfig(url, local_key="FakeLocalKey", pdf_mode="skip"))
+    old = _note_with_affiliations(None)
+    assert client.sync_paper(paper(), apply=True, reading_note=old).completed
+    key = next(
+        key for key, row in fake.rows.items()
+        if row["data"].get("itemType") == "note"
+    )
+    note = fake.rows[key]["data"]
+    note["note"] = note["note"].replace(
+        "<li>保留这段手工润色。</li>", "<li>手工润色后的概括。</li>",
+    )
+    before = note["note"]
+    requests = len(fake.requests)
+
+    updated = _note_with_affiliations("- Fish Audio：1 位作者\n- 已匹配 1 / 1 位作者；0 位未注明。")
+    preview = client.sync_paper(
+        paper(), apply=False, reading_note=updated, update_reading_note=True,
+    )
+    assert preview.actions == ("update_reading_note",)
+    assert all(method == "GET" for method, *_ in fake.requests[requests:])
+    applied = client.sync_paper(
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
+    )
+    assert applied.completed
+    refreshed = fake.rows[key]["data"]["note"]
+    assert "<li>Fish Audio：1 位作者</li>" in refreshed
+    assert "<li>手工润色后的概括。</li>" in refreshed
+    section = refreshed[
+        refreshed.index("<h2>作者单位统计</h2>"):refreshed.index("<h2>一句话概括</h2>")
+    ]
+    without_affiliations = refreshed.replace(section, "")
+    compact = before
+    for label in ("来源", "作者", "发布日期", "DOI", "arXiv", "链接"):
+        compact = re.sub(rf"<li>{label}：.*?</li>", "", compact)
+    assert compact == without_affiliations
+    assert client.sync_paper(
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
+    ).status == "unchanged"
+
+    # On the next run, both the compact header and manually edited affiliation
+    # statistics are preserved.
+    assert "DOI：10.1234/example" not in refreshed
+    edited = refreshed.replace(
+        "<li>Fish Audio：1 位作者</li>", "<li>Fish Audio：99 位作者</li>",
+    )
+    fake.rows[key]["data"]["note"] = edited
+    preserved = client.sync_paper(
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
+    )
+    assert preserved.status == "unchanged"
+    assert fake.rows[key]["data"]["note"] == edited
+
+
+def test_affiliation_refresh_handles_escaped_markdown_link_notes():
+    old = _note_with_affiliations(None).replace(
+        "https://example.org/paper", "[原始页面](&lt;https://example.org/paper&gt;)",
+    )
+    html = _reading_note_html(old).replace(
+        "<li>DOI：10.1234/example</li>", "<li>DOI：摘要未说明</li>",
+    )
+    generated = _note_with_affiliations(
+        "- Fish Audio：18 位作者\n- 已匹配 1 / 1 位作者；0 位未注明。"
+    )
+    html = html.replace("<li>", "<li>\n").replace("</li>", "\n</li>")
+    refreshed = _refresh_reading_note_html(html, generated)
+    assert refreshed is not None
+    assert "Fish Audio：18 位作者" in refreshed
+    assert "<li>DOI：10.1234/example</li>" not in refreshed
+    assert "<li>作者：Yifan Cheng</li>" not in refreshed
+    assert "保留这段手工润色" in refreshed
+    assert "作者与单位" in refreshed
 
 
 @pytest.mark.parametrize("stored_doi", [

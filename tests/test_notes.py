@@ -4,7 +4,7 @@ from threading import Thread
 
 import pytest
 
-from paper_radar.models import Paper
+from paper_radar.models import Author, Paper
 from paper_radar.notes import NotesConfig, generate_note, render_note
 from paper_radar.scoring import ScoringConfig
 
@@ -88,7 +88,8 @@ def test_generate_note_and_cache(note_server, tmp_path):
     assert "A [Test] Paper" not in first.path  # URL-safe filename, not raw Markdown.
     content = (output / first.path.split("/")[-1]).read_text(encoding="utf-8")
     assert "# A \\[Test\\] Paper: Streaming \\*Enhancement\\*" in content
-    assert "未阅读 PDF 全文" in content and "AI 辅助生成" in content
+    assert "笔记正文仅依据标题、摘要与元数据" in content and "AI 辅助生成" in content
+    assert "作者单位如已补充，则来自首页 PDF 或元数据" in content
     assert "## 原始摘要" in content
     payload = json.loads(fake.requests[0][1])
     assert payload["model"] == "ecnu-max"
@@ -180,4 +181,16 @@ def test_render_note_missing_metadata():
     value.url = ""
     rendered = render_note(value, SECTIONS, model="test-model")
     assert "# 标题不可用" in rendered
-    assert "链接：不可用" in rendered
+    assert "笔记模型：test-model" in rendered
+
+
+def test_render_note_does_not_repeat_bibliographic_header():
+    value = paper()
+    value.authors = [Author("Example Author", "Fish Audio")]
+    rendered = render_note(value, SECTIONS, model="test-model")
+    for metadata in (
+        "- 来源：", "- 作者：", "- 发布日期：", "- DOI：", "- arXiv：", "- 链接：",
+        "https://arxiv.org/", "10.5555/test", "2401.12345", "2024-01-03",
+    ):
+        assert metadata not in rendered
+    assert rendered.count("Fish Audio") == 2  # institution count and author mapping

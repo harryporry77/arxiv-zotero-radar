@@ -53,6 +53,22 @@ class ProjectConfig:
 
 
 @dataclass(slots=True)
+class AffiliationConfig:
+    enabled: bool = False
+    timeout: float = 60.0
+    max_pdf_bytes: int = 25 * 1024 * 1024
+    first_page_only: bool = True
+
+    def __post_init__(self):
+        if not 0 < self.timeout <= 180 or not math.isfinite(self.timeout):
+            raise ValueError("affiliations.timeout 必须在 (0, 180] 之间")
+        if type(self.max_pdf_bytes) is not int or not 0 < self.max_pdf_bytes <= 100 * 1024 * 1024:
+            raise ValueError("affiliations.max_pdf_bytes 必须在 1 字节到 100 MiB 之间")
+        if type(self.first_page_only) is not bool:
+            raise ValueError("affiliations.first_page_only 必须是布尔值")
+
+
+@dataclass(slots=True)
 class Config:
     project: ProjectConfig = field(default_factory=ProjectConfig)
     arxiv: ArxivConfig = field(default_factory=ArxivConfig)
@@ -65,6 +81,7 @@ class Config:
     openalex_key_env: str = "OPENALEX_API_KEY"
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     notes: NotesConfig = field(default_factory=NotesConfig)
+    affiliations: AffiliationConfig = field(default_factory=AffiliationConfig)
     zotero: ZoteroConfig = field(default_factory=ZoteroConfig)
     # Opt-in: when true, a summary of the local library is sent with each
     # scoring request. Off by default because it leaves the machine.
@@ -94,9 +111,7 @@ def _value(value, annotation, label):
     elif annotation == list[str]:
         valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
     elif annotation == float | None:
-        valid = value is None or (
-            type(value) in (float, int) and math.isfinite(value)
-        )
+        valid = value is None or (type(value) in (float, int) and math.isfinite(value))
     elif annotation is float:
         valid = type(value) in (float, int) and math.isfinite(value)
     elif annotation in (bool, int, str):
@@ -148,8 +163,9 @@ def load_config(path: Path | str | None = None) -> Config:
         explicit = Path(path)
         root, files = explicit.parent, [explicit]
     else:
-        files = [file for name in ("config.toml", "config.local.toml")
-                 if (file := root / name).exists()]
+        files = [
+            file for name in ("config.toml", "config.local.toml") if (file := root / name).exists()
+        ]
 
     raw: dict = {}
     for file in files:
@@ -162,8 +178,13 @@ def load_config(path: Path | str | None = None) -> Config:
     llm = LLMConfig(**_options(LLMConfig, _section(raw, "llm"), "llm"))
     _env_name(llm.api_key_env, "llm.api_key_env")
     arxiv_url = urlsplit(arxiv.base_url)
-    if (arxiv_url.scheme not in {"http", "https"} or not arxiv_url.hostname
-            or arxiv_url.username is not None or arxiv_url.query or arxiv_url.fragment):
+    if (
+        arxiv_url.scheme not in {"http", "https"}
+        or not arxiv_url.hostname
+        or arxiv_url.username is not None
+        or arxiv_url.query
+        or arxiv_url.fragment
+    ):
         raise ValueError("sources.arxiv.base_url 需要 HTTP(S) URL")
     if arxiv.max_results < 1 or arxiv.min_interval_sec < 0:
         raise ValueError("sources.arxiv 的 max_results 或 min_interval_sec 超出范围")
@@ -177,19 +198,31 @@ def load_config(path: Path | str | None = None) -> Config:
     scoring = ScoringConfig(
         model=llm.model,
         endpoint=llm.base_url or ScoringConfig().endpoint,
-        **_options(ScoringConfig, _section(raw, "scoring"), "scoring",
-                   exclude=("api_key", "model", "endpoint")),
+        **_options(
+            ScoringConfig,
+            _section(raw, "scoring"),
+            "scoring",
+            exclude=("api_key", "model", "endpoint"),
+        ),
     )
     notes = NotesConfig(**_options(NotesConfig, _section(raw, "notes"), "notes"))
+    affiliations = AffiliationConfig(
+        **_options(AffiliationConfig, _section(raw, "affiliations"), "affiliations"),
+    )
     zotero = ZoteroConfig(
         **_options(ZoteroConfig, _section(raw, "zotero"), "zotero", exclude=("local_key",)),
     )
     use_library_context = _value(
-        _section(raw, "scoring").get("use_library_context", False), bool,
+        _section(raw, "scoring").get("use_library_context", False),
+        bool,
         "scoring.use_library_context",
     )
     return Config(
-        project=project, arxiv=arxiv, search=search, llm=llm, root=root,
+        project=project,
+        arxiv=arxiv,
+        search=search,
+        llm=llm,
+        root=root,
         openalex=_source(OpenAlexConfig, raw, "openalex", 100),
         crossref=_source(CrossrefConfig, raw, "crossref", 1000),
         doaj=_source(DoajConfig, raw, "doaj", 100),
@@ -197,7 +230,11 @@ def load_config(path: Path | str | None = None) -> Config:
             _section(raw, "sources", "openalex").get("api_key_env", "OPENALEX_API_KEY"),
             "sources.openalex.api_key_env",
         ),
-        scoring=scoring, notes=notes, zotero=zotero, use_library_context=use_library_context,
+        scoring=scoring,
+        notes=notes,
+        affiliations=affiliations,
+        zotero=zotero,
+        use_library_context=use_library_context,
     )
 
 

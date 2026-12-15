@@ -14,8 +14,8 @@ A local literature radar with configurable research interests: discover papers, 
 | Decision reasoning | Explains how the composite was reached, which dimension led, and which tier it fell into |
 | Library-aware scoring | Optionally sends a summary of the local library to tell continuation from a new direction; off by default |
 | JSON and Chinese Markdown | Offline operation, visible unscored candidates and errors |
-| AI Markdown notes | Per-paper research question, method, findings, contributions, limitations, and takeaways; abstract-only, no PDF reading |
-| Zotero | Preview by default; explicit apply; parents, tags, analysis notes, and PDF attachments |
+| AI Markdown notes | Per-paper research question, method, findings, contributions, limitations, and takeaways; abstract-only, no PDF reading; can sync as Zotero child notes |
+| Zotero | Preview by default; explicit apply; parents, tags, analysis notes, AI reading child notes, and PDF attachments |
 | PDF attachments | Linked URL by default; stored downloads currently limited to direct arXiv PDFs |
 | Environment check | `radar doctor` checks proxy, sources, Zotero, and the model endpoint in one pass |
 
@@ -71,6 +71,12 @@ uv run --no-project radar run --notes --apply
 
 # After authorization, apply writes and record completion
 uv run --no-project radar run --score --zotero --apply
+
+# Also attach AI reading notes as Zotero child notes when papers are added
+uv run --no-project radar run --score --notes --zotero --apply
+
+# Optional: enrich notes with affiliations from PDF first pages (sent to the model)
+uv run --no-project radar run --score --notes --affiliations --zotero --apply
 ```
 
 Scoring uses an OpenAI-compatible Chat Completions endpoint; the default example is ECNU `ecnu-max`. Availability, account eligibility, and free quotas depend on the service. OpenAlex anonymous access has a finite budget and this client conservatively processes one anonymous page; optional credentials use `OPENALEX_API_KEY`.

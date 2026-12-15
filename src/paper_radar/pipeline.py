@@ -6,19 +6,20 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 
+from .affiliations import affiliation_summary
 from .config import Config
 from .fetch import arxiv, crossref, doaj, openalex
 from .fetch.http import SourceError
 from .library_context import read_library_interest
 from .models import Paper
-from .notes import generate_note
+from .notes import generate_note, render_note
 from .scoring import ScoreResult, score_papers
 from .sinks.json_out import write_reports
 from .sinks.markdown_out import render_brief
@@ -62,12 +63,19 @@ class RunResult:
     entries: tuple[dict, ...] = ()
     written: int = 0
     brief_text: str = ""
+    affiliation_errors: dict[str, str] = field(default_factory=dict)
 
 
 def _configured_proxy() -> str:
     """Return the proxy that urllib would use, if any, for reporting only."""
-    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
-                 "HTTP_PROXY", "http_proxy"):
+    for name in (
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ):
         value = os.environ.get(name, "").strip()
         if value:
             # Never echo credentials that may be embedded in the URL. urlsplit
@@ -161,8 +169,13 @@ def discover(config: Config, offline: Path | None = None) -> tuple[list[Paper], 
 
 
 def workflow_state(
-    config: Config, *, offline: bool, score: bool, zotero_server_id: str = "",
+    config: Config,
+    *,
+    offline: bool,
+    score: bool,
+    zotero_server_id: str = "",
     notes: bool = False,
+    affiliations: bool = False,
 ) -> SeenState:
     """Build a credential-free state namespace for the requested workflow."""
     scope = {"revision": 1, "offline": offline, "sinks": ["json", "markdown"]}
@@ -176,6 +189,8 @@ def workflow_state(
         scope["scoring"] = asdict(replace(config.scoring, api_key=None))
     if notes:
         scope["notes"] = asdict(config.notes)
+    if affiliations:
+        scope["affiliations"] = asdict(config.affiliations)
     if zotero_server_id:
         scope["zotero"] = {
             "server_id": zotero_server_id,
@@ -187,7 +202,8 @@ def workflow_state(
 
 
 def _candidate_groups(
-    papers: list[Paper], state: SeenState | None,
+    papers: list[Paper],
+    state: SeenState | None,
 ) -> tuple[dict[int, list[Paper]], list[Paper]]:
     select = state.unseen if state is not None and state.path.exists() else deduplicate
     representatives = {id(paper): [paper] for paper in select(papers)}
@@ -199,7 +215,7 @@ def _candidate_groups(
             continue
         # Moving a duplicate to the front reveals its representative without changing
         # the matching evidence, including title ambiguity with already seen identities.
-        reordered = select([paper, *papers[:index], *papers[index + 1:]])
+        reordered = select([paper, *papers[:index], *papers[index + 1 :]])
         reordered_ids = {id(candidate) for candidate in reordered}
         replaced = representatives.keys() - reordered_ids
         if len(replaced) == 1 and reordered_ids - representatives.keys() == {id(paper)}:
@@ -216,6 +232,8 @@ def _sync(
     *,
     apply: bool,
     unavailable: str,
+    reading_note: str = "",
+    update_reading_note: bool = False,
 ) -> ZoteroResult:
     if client is None:
         return ZoteroResult("retryable", error=unavailable)
@@ -223,11 +241,20 @@ def _sync(
     if result.decision == "library_note":
         lines = [paper.title, f"综合分：{result.composite:.2f} · {result.model}"]
         for dimension, label in (
-            ("relevance", "相关性"), ("transferable", "方法可迁移性"), ("novelty", "新颖度"),
+            ("relevance", "相关性"),
+            ("transferable", "方法可迁移性"),
+            ("novelty", "新颖度"),
         ):
             lines.append(f"{label}：{getattr(result, dimension)} · {result.reasons[dimension]}")
         note = "\n".join(lines)
-    return client.sync_paper(paper, apply=apply, classification=result.decision, note=note)
+    return client.sync_paper(
+        paper,
+        apply=apply,
+        classification=result.decision,
+        note=note,
+        reading_note=reading_note,
+        update_reading_note=update_reading_note,
+    )
 
 
 def _connect_zotero(config: Config, *, apply: bool) -> tuple[ZoteroClient | None, str]:
@@ -262,23 +289,52 @@ def run_pipeline(
     apply: bool = False,
     reconsider: bool = False,
     notes: bool = False,
+    affiliations: bool = False,
 ) -> RunResult:
     """Write reports for all candidates and commit completed identities on apply."""
     papers, errors = discover(config, offline)
     data_dir = config.resolve_data_dir()
-    destination, zotero_error = _connect_zotero(config, apply=apply) if zotero and papers else (
-        None, "",
+    destination, zotero_error = (
+        _connect_zotero(config, apply=apply)
+        if zotero and papers
+        else (
+            None,
+            "",
+        )
     )
     state = None
     if (not zotero or destination is not None) and not reconsider:
         state = workflow_state(
-            config, offline=offline is not None, score=score, notes=notes,
+            config,
+            offline=offline is not None,
+            score=score,
+            notes=notes,
             zotero_server_id=destination.server_id if destination else "",
+            affiliations=affiliations,
         )
     groups, already_complete = _candidate_groups(papers, state)
     active = [members[0] for members in groups.values()]
-    model_key = os.getenv(config.llm.api_key_env, "").strip() if score or notes else ""
+    model_key = (
+        os.getenv(config.llm.api_key_env, "").strip() if score or notes or affiliations else ""
+    )
     scoring = replace(config.scoring, api_key=model_key)
+    affiliation_errors = {}
+    if affiliations:
+        from .affiliations import enrich_affiliations
+
+        if not model_key:
+            affiliation_errors = {
+                "affiliations": f"未配置 {config.llm.api_key_env}，无法读取 PDF 提取单位"
+            }
+        else:
+            affiliation_errors = enrich_affiliations(
+                active,
+                config.affiliations,
+                scoring,
+                endpoint=config.scoring.endpoint,
+                cache_dir=data_dir / "affiliation-cache",
+                write_cache=apply,
+            )
     library_context = ""
     library_error = ""
     if score and config.use_library_context:
@@ -289,16 +345,23 @@ def run_pipeline(
             ).summary()
         except (OSError, ValueError):
             library_error = "无法读取本地文库，本轮按未启用文库上下文处理。"
-    scored = score_papers(
-        # Cache successful scores even in preview: the cache only holds model
-        # output, never library or completion state, and skipping it makes every
-        # preview rerun pay for the same calls again.
-        active, scoring, cache_dir=data_dir / "score-cache", write_cache=True,
-        library_context=library_context,
-    ) if score else [
-        ScoreResult(paper.source, paper.source_id, "unscored", detail="本次未请求评分")
-        for paper in active
-    ]
+    scored = (
+        score_papers(
+            # Cache successful scores even in preview: the cache only holds model
+            # output, never library or completion state, and skipping it makes every
+            # preview rerun pay for the same calls again.
+            active,
+            scoring,
+            cache_dir=data_dir / "score-cache",
+            write_cache=True,
+            library_context=library_context,
+        )
+        if score
+        else [
+            ScoreResult(paper.source, paper.source_id, "unscored", detail="本次未请求评分")
+            for paper in active
+        ]
+    )
     complete = []
     reports = {
         id(paper): {
@@ -310,8 +373,9 @@ def run_pipeline(
         for paper in already_complete
     }
     brief_results = {
-        id(paper): ScoreResult(paper.source, paper.source_id, "unscored",
-                              detail="此工作流已完成，本次未重复评分")
+        id(paper): ScoreResult(
+            paper.source, paper.source_id, "unscored", detail="此工作流已完成，本次未重复评分"
+        )
         for paper in already_complete
     }
     brief_notes = []
@@ -335,25 +399,45 @@ def run_pipeline(
         if score and result.status != "scored":
             status = "score_pending"
             if (
-                result.status == "unscored" and scoring.enabled and not model_key
+                result.status == "unscored"
+                and scoring.enabled
+                and not model_key
                 and (representative.abstract or "").strip()
             ):
                 result = replace(result, detail=f"请设置 {config.llm.api_key_env} 后重试")
+        reading_note = ""
         if notes and note_limit != 0:
             note_result = generate_note(
-                representative, scoring, config.notes,
+                representative,
+                scoring,
+                config.notes,
                 endpoint=config.scoring.endpoint,
                 output_dir=data_dir / config.notes.output_dir,
-                cache_dir=data_dir / "note-cache", write_cache=apply,
+                cache_dir=data_dir / "note-cache",
+                write_cache=apply,
                 limit=note_limit,
             )
-            if note_result.completed and note_limit is not None and note_limit > 0:
-                note_limit -= 1
+            if note_result.completed:
+                reading_note = render_note(
+                    representative,
+                    note_result.sections,
+                    model=scoring.model,
+                )
+                if note_limit is not None and note_limit > 0:
+                    note_limit -= 1
         if notes and note_result and not note_result.completed:
             if note_result.status != "skipped":
                 pending += 1
         elif zotero and result.decision in {"library_note", "library_review", "review"}:
-            sync = _sync(destination, representative, result, apply=apply, unavailable=zotero_error)
+            sync = _sync(
+                destination,
+                representative,
+                result,
+                apply=apply,
+                unavailable=zotero_error,
+                reading_note=reading_note,
+                update_reading_note=True,
+            )
             if sync.completed:
                 status = "zotero_complete"
             elif sync.status == "preview":
@@ -378,13 +462,16 @@ def run_pipeline(
                 "representative": [representative.source, representative.source_id],
                 "status": status,
                 "score": _score_record(
-                    result, transferable_weight=scoring.transferable_weight,
+                    result,
+                    transferable_weight=scoring.transferable_weight,
                 ),
                 "zotero": asdict(sync) if sync else None,
                 "note": asdict(note_result) if note_result else None,
             }
             brief_results[id(paper)] = replace(
-                result, source=paper.source, source_id=paper.source_id,
+                result,
+                source=paper.source,
+                source_id=paper.source_id,
             )
         actions = f"（{', '.join(sync.actions)}）" if sync and sync.actions else ""
         pdf_note = f" · {_PDF_NOTES[sync.pdf]}" if sync and sync.pdf in _PDF_NOTES else ""
@@ -392,25 +479,29 @@ def run_pipeline(
         records = "、".join(str(position[id(paper)]) for paper in members)
         note_detail = ""
         if note_result:
-            note_detail = (f" · 笔记：{note_result.path}"
-                           if note_result.completed else
-                           f" · 笔记未生成：{note_result.detail or note_result.status}")
+            note_detail = (
+                f" · 笔记：{note_result.path}"
+                if note_result.completed
+                else f" · 笔记未生成：{note_result.detail or note_result.status}"
+            )
         brief_notes.append(
             f"- 报告记录 {records} · {labels[status]}{actions}{pdf_note}{detail}{note_detail}"
         )
         written_here = bool(sync and sync.completed)
         if written_here:
             written += 1
-        entries.append({
-            "note_path": note_result.path if note_result and note_result.completed else "",
-            "title": representative.title,
-            "record": records,
-            "status": status,
-            "composite": result.composite,
-            "decision": result.decision,
-            "written": written_here,
-            "note": f"{actions}{pdf_note}{detail}".strip(" ·"),
-        })
+        entries.append(
+            {
+                "note_path": note_result.path if note_result and note_result.completed else "",
+                "title": representative.title,
+                "record": records,
+                "status": status,
+                "composite": result.composite,
+                "decision": result.decision,
+                "written": written_here,
+                "note": f"{actions}{pdf_note}{detail}".strip(" ·"),
+            }
+        )
     if already_complete:
         records = "、".join(str(position[id(paper)]) for paper in already_complete)
         brief_notes.append(f"- 报告记录 {records} · 此工作流已完成")
@@ -419,27 +510,49 @@ def run_pipeline(
     if errors:
         brief += "\n## 数据源错误\n\n"
         brief += "".join(f"- {name} · {message}\n" for name, message in errors.items())
+    if affiliation_errors:
+        brief += "\n## 作者单位提取错误\n\n"
+        brief += "".join(f"- {name} · {message}\n" for name, message in affiliation_errors.items())
     if zotero_error:
         brief += f"\n## Zotero 连接错误\n\n{zotero_error}\n"
     if library_error:
         brief += f"\n## 文库上下文\n\n{library_error}\n"
     if brief_notes:
         brief += "\n## 处理状态\n\n" + "\n".join(brief_notes) + "\n"
-    path = write_reports({
-        "count": len(papers),
-        "papers": [paper.to_dict() for paper in papers],
-        "processing": [reports[id(paper)] for paper in papers],
-        "source_errors": errors,
-        "apply": apply,
-        "score_requested": score,
-        "zotero_requested": zotero,
-        "notes_requested": notes,
-        "zotero_error": zotero_error,
-        "pending": pending,
-    }, data_dir, markdown=brief, keep=config.project.keep_reports)
+    path = write_reports(
+        {
+            "count": len(papers),
+            "papers": [paper.to_dict() for paper in papers],
+            "processing": [reports[id(paper)] for paper in papers],
+            "source_errors": errors,
+            "affiliation_errors": affiliation_errors,
+            "affiliations": [
+                {"source": paper.source, "source_id": paper.source_id, **affiliation_summary(paper)}
+                for paper in papers
+            ]
+            if affiliations
+            else [],
+            "apply": apply,
+            "score_requested": score,
+            "zotero_requested": zotero,
+            "notes_requested": notes,
+            "zotero_error": zotero_error,
+            "pending": pending,
+        },
+        data_dir,
+        markdown=brief,
+        keep=config.project.keep_reports,
+    )
     if state is not None:
         state.mark_success(complete, dry_run=not apply)
     return RunResult(
-        path, len(papers), errors, pending, zotero_error,
-        entries=tuple(entries), written=written, brief_text=brief,
+        path,
+        len(papers),
+        errors,
+        pending,
+        zotero_error,
+        entries=tuple(entries),
+        written=written,
+        brief_text=brief,
+        affiliation_errors=affiliation_errors,
     )

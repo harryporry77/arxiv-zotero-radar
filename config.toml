@@ -122,8 +122,17 @@ retries = 1
 retry_backoff = 1.0
 max_retry_delay = 30.0
 min_interval = 0
-# 每轮最多生成多少篇；0 表示不限。仅基于摘要，不读取 PDF。
+# 每轮最多生成多少篇；0 表示不限。正文仅基于摘要；单位统计需另开 --affiliations。
 max_notes = 0
+
+# ---------------------------------------------------------------- 作者单位（可选）
+# 用 --affiliations 临时开启，或在这里设 enabled = true。
+# 仅对缺失单位的论文读取首页 PDF，并把首页文本发送给已配置的模型服务。
+[affiliations]
+enabled = false
+timeout = 60
+max_pdf_bytes = 26214400
+first_page_only = true
 
 # ---------------------------------------------------------------- Zotero
 # 默认只预览；加 --apply 才会写入。

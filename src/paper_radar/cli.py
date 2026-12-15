@@ -44,21 +44,30 @@ def cmd_fetch(args: argparse.Namespace, config: Config) -> int:
 def cmd_run(args: argparse.Namespace, config: Config) -> int:
     if getattr(args, "library_context", False):
         config = replace(config, use_library_context=True)
+    affiliations = getattr(args, "affiliations", False) or config.affiliations.enabled
     result = run_pipeline(
-        config, offline=args.offline, score=args.score, zotero=args.zotero, apply=args.apply,
+        config,
+        offline=args.offline,
+        score=args.score,
+        zotero=args.zotero,
+        apply=args.apply,
         reconsider=getattr(args, "reconsider", False),
         notes=getattr(args, "notes", False) or config.notes.enabled,
+        affiliations=affiliations,
     )
     summary = RunSummary.from_run(result, zotero_requested=args.zotero)
     print(render_summary(summary))
     # Keep machine-readable failures on stderr so scripts and older callers that
     # only read stderr still see them.
     _show_source_errors(result.source_errors)
+    _show_source_errors(result.affiliation_errors)
     if result.zotero_error:
         print(f"Zotero: {result.zotero_error}", file=sys.stderr)
     if result.pending:
         print(f"{result.pending} 条代表记录待处理。请查看简报后重试。", file=sys.stderr)
-    return int(bool(result.source_errors or result.pending or result.zotero_error))
+    return int(bool(
+        result.source_errors or result.affiliation_errors or result.pending or result.zotero_error
+    ))
 
 
 def cmd_doctor(args: argparse.Namespace, config: Config) -> int:
@@ -73,8 +82,7 @@ def cmd_zotero_auth(args: argparse.Namespace, config: Config) -> int:
         return 1
     try:
         key, server_id, remember = authorize(config.zotero, timeout=args.timeout)
-        save_credential(credential_path(config.zotero, config.resolve_data_dir()),
-                        key, server_id)
+        save_credential(credential_path(config.zotero, config.resolve_data_dir()), key, server_id)
     except ZoteroError as exc:
         print(f"Zotero 授权失败：{exc}", file=sys.stderr)
         return 1
@@ -93,24 +101,31 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="检查代理、数据源、Zotero 与模型服务")
     doctor.set_defaults(func=cmd_doctor)
     zotero_auth = commands.add_parser("zotero-auth", help="通过 Zotero 桌面对话框授权本机写入")
-    zotero_auth.add_argument("--timeout", type=float, default=120,
-                             help="等待桌面确认的最长秒数（默认 120，上限 600）")
+    zotero_auth.add_argument(
+        "--timeout", type=float, default=120, help="等待桌面确认的最长秒数（默认 120，上限 600）"
+    )
     zotero_auth.set_defaults(func=cmd_zotero_auth)
     for command in (fetch, run):
         command.add_argument("--offline", type=Path, metavar="XML", help="从本地 Atom XML 读取候选")
     fetch.set_defaults(func=cmd_fetch)
     run.set_defaults(func=cmd_run)
     run.add_argument("--score", action="store_true", help="请求模型评分")
-    run.add_argument("--notes", action="store_true",
-                     help="为每篇论文生成结构化中文 Markdown 阅读笔记")
+    run.add_argument(
+        "--notes", action="store_true", help="为每篇论文生成结构化中文 Markdown 阅读笔记"
+    )
+    run.add_argument(
+        "--affiliations", action="store_true", help="读取 PDF 首页并调用模型提取缺失的作者单位"
+    )
     run.add_argument("--zotero", action="store_true", help="生成 Zotero 同步计划")
     run.add_argument("--apply", action="store_true", help="写状态和缓存，并执行 Zotero 同步")
     run.add_argument(
-        "--library-context", action="store_true",
+        "--library-context",
+        action="store_true",
         help="评分时附带本地 Zotero 文库摘要（标题、标签、收藏夹名，不含摘要）",
     )
     run.add_argument(
-        "--reconsider", action="store_true",
+        "--reconsider",
+        action="store_true",
         help="忽略完成状态，重新处理全部候选（已评分论文仍会用缓存，不重复花费）",
     )
     return parser
