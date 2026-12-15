@@ -14,6 +14,7 @@ A local literature radar with configurable research interests: discover papers, 
 | Decision reasoning | Explains how the composite was reached, which dimension led, and which tier it fell into |
 | Library-aware scoring | Optionally sends a summary of the local library to tell continuation from a new direction; off by default |
 | JSON and Chinese Markdown | Offline operation, visible unscored candidates and errors |
+| AI Markdown notes | Per-paper research question, method, findings, contributions, limitations, and takeaways; abstract-only, no PDF reading |
 | Zotero | Preview by default; explicit apply; parents, tags, analysis notes, and PDF attachments |
 | PDF attachments | Linked URL by default; stored downloads currently limited to direct arXiv PDFs |
 | Environment check | `radar doctor` checks proxy, sources, Zotero, and the model endpoint in one pass |
@@ -62,13 +63,19 @@ uv run --no-project radar run --score
 # Read the local Zotero library and preview actions
 uv run --no-project radar run --score --zotero
 
+# Authorize through Zotero's desktop dialog (choose Always Allow)
+uv run --no-project radar zotero-auth
+
+# Generate a structured Chinese Markdown reading note per paper (no PDF reading)
+uv run --no-project radar run --notes --apply
+
 # After authorization, apply writes and record completion
 uv run --no-project radar run --score --zotero --apply
 ```
 
 Scoring uses an OpenAI-compatible Chat Completions endpoint; the default example is ECNU `ecnu-max`. Availability, account eligibility, and free quotas depend on the service. OpenAlex anonymous access has a finite budget and this client conservatively processes one anonymous page; optional credentials use `OPENALEX_API_KEY`.
 
-Zotero writes require Zotero 10+ and a reusable local key in `ZOTERO_LOCAL_API_KEY`, obtained through the [official local authorization flow](https://www.zotero.org/support/dev/web_api/v3/local_api). The CLI does not yet provide an authorization wizard. Local and Web API keys are different. Start with a dedicated test library. Preview does not write to the library or completion state.
+Zotero writes require Zotero 10+. Run `radar zotero-auth` and choose **Always Allow** in Zotero's official dialog; the key is saved in `data/credentials/zotero.json` with owner-only permissions on Windows. `--apply` uses `ZOTERO_LOCAL_API_KEY` first, then this saved key. Local and Web API keys are different. Start with a dedicated test library. Preview does not write to the library or completion state.
 
 Without `--score`, Zotero candidates are marked for review. For report-only workflows, `--apply` also enables completion-state and successful-score-cache writes. Reports retain every candidate, including low scores and failures. Existing radar-tagged analysis notes are currently preserved rather than refreshed.
 
@@ -83,6 +90,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-Validation passed 260 tests on each of Windows Python 3.11 and 3.14, plus offline CLI runs outside the repository from installed wheel and source distributions. Live checks covered OpenAlex and DOAJ fetches, real model scoring through both the chat and decision backends, real Zotero writes with repeat-run idempotence, read-only preview, and the `radar doctor` self-check. arXiv returned 403 to this network during validation, so that day's fetch was not exercised. These results do not establish hosted CI, and Linux is still untested on real hardware.
+Validation passed 294 tests on each of Windows Python 3.11 and 3.14, plus offline CLI runs outside the repository from installed wheel and source distributions. The 2026-12-15 checks covered small arXiv/OpenAlex/Crossref/DOAJ fetches, real model scoring and Markdown notes, Zotero desktop persistent authorization, real writes, link-to-stored PDF conversion, forced-rerun idempotence, and `radar doctor`. DOAJ returned 502 on that network; records without abstracts remain pending by design. See the [release validation record](docs/release-validation-2026-12-15.md). Local results do not establish hosted CI for the latest commit, and Linux is still untested on real hardware.
 
 [Contributing](CONTRIBUTING.md) · [Usage](docs/usage.md) · [Alpha acceptance](docs/alpha-acceptance.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

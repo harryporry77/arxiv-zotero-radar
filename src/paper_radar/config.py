@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, get_type_hints
 from urllib.parse import urlsplit
 
+from .notes import NotesConfig
 from .scoring import ScoringConfig
 from .sinks.zotero import ZoteroConfig
 
@@ -63,6 +64,7 @@ class Config:
     doaj: DoajConfig | None = None
     openalex_key_env: str = "OPENALEX_API_KEY"
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
+    notes: NotesConfig = field(default_factory=NotesConfig)
     zotero: ZoteroConfig = field(default_factory=ZoteroConfig)
     # Opt-in: when true, a summary of the local library is sent with each
     # scoring request. Off by default because it leaves the machine.
@@ -178,6 +180,7 @@ def load_config(path: Path | str | None = None) -> Config:
         **_options(ScoringConfig, _section(raw, "scoring"), "scoring",
                    exclude=("api_key", "model", "endpoint")),
     )
+    notes = NotesConfig(**_options(NotesConfig, _section(raw, "notes"), "notes"))
     zotero = ZoteroConfig(
         **_options(ZoteroConfig, _section(raw, "zotero"), "zotero", exclude=("local_key",)),
     )
@@ -194,7 +197,7 @@ def load_config(path: Path | str | None = None) -> Config:
             _section(raw, "sources", "openalex").get("api_key_env", "OPENALEX_API_KEY"),
             "sources.openalex.api_key_env",
         ),
-        scoring=scoring, zotero=zotero, use_library_context=use_library_context,
+        scoring=scoring, notes=notes, zotero=zotero, use_library_context=use_library_context,
     )
 
 

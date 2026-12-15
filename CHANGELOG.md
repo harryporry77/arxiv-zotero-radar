@@ -30,6 +30,8 @@
 - Print a readable run summary to the terminal: tier counts, per-paper score and outcome, and paths to the full artifacts.
 - Document the alpha feature status, contribution process, roadmap, and release checks.
 - Add Linux and Windows CI for Python 3.11 and 3.14, with tests, lint, and package installation smoke checks.
+- Add `radar zotero-auth` for official desktop authorization and owner-only persistent credential storage; `run --apply` falls back to the saved local key.
+- Add `radar run --notes` to generate cached, structured Chinese Markdown reading notes per paper from abstracts and metadata only; note failures do not block briefs or Zotero sync.
 
 ## 0.1.0 development baseline
 

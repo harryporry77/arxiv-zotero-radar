@@ -98,6 +98,8 @@ def render_summary(summary: RunSummary, *, width: int = 46) -> str:
             lines.append(headline)
             lines.append(f"    {_clip(entry.get('title') or '标题不可用', width)}")
             note = entry.get("note") or ""
+            if entry.get("note_path"):
+                lines.append(f"    阅读笔记：{entry['note_path']}")
             if note:
                 lines.append(f"    注：{note}")
     elif summary.count:

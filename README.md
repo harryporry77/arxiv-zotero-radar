@@ -14,6 +14,7 @@
 | 决策依据 | 说明综合分如何算出、哪个维度主导、落在哪一档 |
 | 库感知评分 | 可选附带本地文库摘要，判断是延续已有方向还是开新方向；默认关闭 |
 | JSON 与中文简报 | 离线可运行，保留未评分候选与处理错误 |
+| AI Markdown 笔记 | 每篇独立笔记：研究问题、方法、发现、贡献、局限与可借鉴点；仅基于摘要，不读取 PDF |
 | Zotero | 默认预览；显式执行才写入，含父条目、标签、分析笔记与 PDF 附件 |
 | PDF | 默认创建链接附件；文件存储模式目前限定直接 arXiv PDF |
 | 环境自检 | `radar doctor` 一次检查代理、各数据源、Zotero 与模型服务 |
@@ -64,6 +65,9 @@ uv run --no-project radar run --score --zotero
 
 # 配置授权后执行写入，并提交完成状态
 uv run --no-project radar run --score --zotero --apply
+
+# 为每篇论文生成结构化中文 Markdown 阅读笔记（不读取 PDF）
+uv run --no-project radar run --notes --apply
 ```
 
 数据源包括 arXiv、OpenAlex、Crossref 和 DOAJ，可按需组合启用，跨源按 DOI 与 arXiv ID 去重。arXiv 高频访问可能返回 403，此时其他来源照常工作。
@@ -72,7 +76,7 @@ uv run --no-project radar run --score --zotero --apply
 
 先跑 `radar doctor` 可以一次性检查代理、数据源、Zotero 与模型服务，不必等抓取失败才发现配置问题。
 
-Zotero 写入需要 Zotero 10+，当前须按[官方本地授权流程](https://www.zotero.org/support/dev/web_api/v3/local_api)取得可复用本地密钥并设置 `ZOTERO_LOCAL_API_KEY`；CLI 尚未集成授权向导。Web API 密钥与本地密钥不同。建议首先在专用测试库验证，预览不会修改库或完成状态。
+Zotero 写入需要 Zotero 10+。先运行 `uv run --no-project radar zotero-auth`，在 Zotero 官方对话框中选择 **Always Allow**；密钥会保存到私有 `data/credentials/zotero.json`（Windows 上仅当前用户可访问），之后可直接使用 `--apply`。也可设置 `ZOTERO_LOCAL_API_KEY` 代替保存凭据；Web API 密钥与本地密钥不同。建议首先在专用测试库验证，预览不会修改库或完成状态。
 
 无 `--score` 时，Zotero 流程将未评分候选列为待评估。`--apply` 也可用于仅生成报告的流程，表示提交完成状态与成功评分缓存。全部候选都会出现在报告中；默认不按评分档位隐藏论文。已标记的分析笔记目前保留，不自动更新。
 
@@ -87,6 +91,6 @@ uv run --no-project ruff check .
 uv build
 ```
 
-已在 Windows Python 3.11/3.14 各通过 260 项测试，并在仓库外验证 wheel 与源码包安装后的离线入口。真实环境验证包括：OpenAlex 与 DOAJ 小批抓取、真实模型评分（chat 与 decision 两种后端）、真实 Zotero 写入与重复运行幂等、只读预览与 `radar doctor` 自检。arXiv 在验证期间对该网络返回 403，未完成当日抓取。本地结果不代表托管 CI，Linux 仍未经实机验证。
+已在 Windows Python 3.11/3.14 各通过 294 项测试，并在仓库外验证 wheel 与源码包安装后的离线入口。2026-12-15 验收包括：arXiv/OpenAlex/Crossref/DOAJ 小批抓取、真实模型评分与 Markdown 笔记、Zotero 桌面持久授权、真实写入、PDF 链接转存储、强制重跑幂等及 `radar doctor` 自检。DOAJ 在该网络返回过 502；无摘要记录按设计保留为待处理。完整记录见[发布验收](docs/release-validation-2026-12-15.md)。本地结果不代表最新提交的托管 CI，Linux 仍未经实机验证。
 
 [贡献指南](CONTRIBUTING.md) · [使用手册](docs/usage.md) · [Alpha 验收](docs/alpha-acceptance.md) · [路线图](docs/roadmap.md) · [更新日志](CHANGELOG.md) · [MIT 许可](LICENSE)

@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestones M1–M5 are implemented and pass 265 tests on Windows and Linux, Python 3.11 and 3.14, in hosted CI. M4 (Zotero) still needs stored-PDF verification and the persistent authorization flow; M6 (release) still needs a tagged release. Each gate below is what remains to verify before advertising the corresponding capability.
+Milestones M1–M5 are implemented. The current worktree passes 294 tests locally on Windows with Python 3.11 and 3.14; the last recorded hosted-CI run passed 265 tests on Windows and Linux and predates the authorization and notes changes. Zotero persistent authorization, linked and stored PDFs, real writes, and repeat-run idempotence have now been live-verified. M6 (release) still needs hosted CI for the final commit and a tagged release. Each gate below is what remains to verify before advertising the corresponding capability.
 
 | Milestone | Acceptance gate |
 | --- | --- |
@@ -24,7 +24,7 @@ Milestones M1–M5 are implemented and pass 265 tests on Windows and Linux, Pyth
 | --- | --- | --- |
 | Sources and state | arXiv, OpenAlex, Crossref, DOAJ, identifier normalization, conservative title matching, SQLite success tracking that only archives papers which reached the library | OpenAlex keyed paging exercised only offline |
 | Scoring and briefs | Two scoring backends (chat and structured decision), strict validation, cache invalidation, tier thresholds, borderline flagging, decision reasoning, optional library context, Chinese briefs and terminal summary | Small human-labelled evaluation of recommendation quality |
-| Zotero | Read, preview, explicit apply, collections/tags/notes, linked PDFs; real writes verified against a live library including repeat-run idempotence | Stored-PDF mode; persistent authorization flow |
+| Zotero | Read, preview, explicit apply, collections/tags/notes, linked and stored PDFs; real writes, link-to-stored conversion, repeat-run idempotence, and official desktop authorization with owner-only persistent credential storage verified | External multi-user trials and broader desktop/version coverage |
 | CLI and config | `run`, `fetch`, `doctor`, `--reconsider`, `--library-context`, configurable interests, three example profiles, snapshot retention, scoped state | External first-run trial with users outside the audio field |
 | Release | Wheels and sdist, hosted CI on Windows and Linux, changelog, community files, CITATION | Tagged release |
 

@@ -18,11 +18,13 @@ from .fetch import arxiv, crossref, doaj, openalex
 from .fetch.http import SourceError
 from .library_context import read_library_interest
 from .models import Paper
+from .notes import generate_note
 from .scoring import ScoreResult, score_papers
 from .sinks.json_out import write_reports
 from .sinks.markdown_out import render_brief
 from .sinks.zotero import ZoteroClient, ZoteroError, ZoteroResult
 from .state import SeenState, deduplicate
+from .zotero_auth import credential_path, load_credential
 
 _PDF_NOTES = {
     "missing": "来源未提供 PDF",
@@ -160,6 +162,7 @@ def discover(config: Config, offline: Path | None = None) -> tuple[list[Paper], 
 
 def workflow_state(
     config: Config, *, offline: bool, score: bool, zotero_server_id: str = "",
+    notes: bool = False,
 ) -> SeenState:
     """Build a credential-free state namespace for the requested workflow."""
     scope = {"revision": 1, "offline": offline, "sinks": ["json", "markdown"]}
@@ -171,6 +174,8 @@ def workflow_state(
         scope["crossref"] = asdict(config.crossref) if config.crossref else None
     if score:
         scope["scoring"] = asdict(replace(config.scoring, api_key=None))
+    if notes:
+        scope["notes"] = asdict(config.notes)
     if zotero_server_id:
         scope["zotero"] = {
             "server_id": zotero_server_id,
@@ -228,7 +233,12 @@ def _sync(
 def _connect_zotero(config: Config, *, apply: bool) -> tuple[ZoteroClient | None, str]:
     key = os.getenv("ZOTERO_LOCAL_API_KEY", "") if apply else ""
     if apply and not key:
-        return None, "请设置 ZOTERO_LOCAL_API_KEY 后重试"
+        try:
+            key, _ = load_credential(credential_path(config.zotero, config.resolve_data_dir()))
+        except ZoteroError as exc:
+            return None, str(exc)
+    if apply and not key:
+        return None, "请先运行 radar zotero-auth 完成本机授权，或设置 ZOTERO_LOCAL_API_KEY"
     try:
         client = ZoteroClient(replace(config.zotero, local_key=key))
     except ValueError:
@@ -251,6 +261,7 @@ def run_pipeline(
     zotero: bool = False,
     apply: bool = False,
     reconsider: bool = False,
+    notes: bool = False,
 ) -> RunResult:
     """Write reports for all candidates and commit completed identities on apply."""
     papers, errors = discover(config, offline)
@@ -261,12 +272,12 @@ def run_pipeline(
     state = None
     if (not zotero or destination is not None) and not reconsider:
         state = workflow_state(
-            config, offline=offline is not None, score=score,
+            config, offline=offline is not None, score=score, notes=notes,
             zotero_server_id=destination.server_id if destination else "",
         )
     groups, already_complete = _candidate_groups(papers, state)
     active = [members[0] for members in groups.values()]
-    model_key = os.getenv(config.llm.api_key_env, "").strip() if score else ""
+    model_key = os.getenv(config.llm.api_key_env, "").strip() if score or notes else ""
     scoring = replace(config.scoring, api_key=model_key)
     library_context = ""
     library_error = ""
@@ -315,10 +326,12 @@ def run_pipeline(
     position = {id(paper): index for index, paper in enumerate(papers, 1)}
     entries: list[dict] = []
     written = 0
+    note_limit = (config.notes.max_notes or None) if notes else None
     for members, result in zip(groups.values(), scored, strict=True):
         representative = members[0]
         sync = None
         status = "reported"
+        note_result = None
         if score and result.status != "scored":
             status = "score_pending"
             if (
@@ -326,6 +339,19 @@ def run_pipeline(
                 and (representative.abstract or "").strip()
             ):
                 result = replace(result, detail=f"请设置 {config.llm.api_key_env} 后重试")
+        if notes and note_limit != 0:
+            note_result = generate_note(
+                representative, scoring, config.notes,
+                endpoint=config.scoring.endpoint,
+                output_dir=data_dir / config.notes.output_dir,
+                cache_dir=data_dir / "note-cache", write_cache=apply,
+                limit=note_limit,
+            )
+            if note_result.completed and note_limit is not None and note_limit > 0:
+                note_limit -= 1
+        if notes and note_result and not note_result.completed:
+            if note_result.status != "skipped":
+                pending += 1
         elif zotero and result.decision in {"library_note", "library_review", "review"}:
             sync = _sync(destination, representative, result, apply=apply, unavailable=zotero_error)
             if sync.completed:
@@ -340,7 +366,12 @@ def run_pipeline(
             # Only archive work that actually landed somewhere. A brief-only or
             # ignored paper has not been acted on, so it must stay eligible for
             # a later run after thresholds or the focus change.
-            if not score or result.decision in {"library_note", "library_review"}:
+            note_incomplete = bool(
+                notes and note_result and note_result.status not in {"generated", "skipped"}
+            )
+            if not note_incomplete and (
+                not score or result.decision in {"library_note", "library_review"}
+            ):
                 complete.extend(members)
         for paper in members:
             reports[id(paper)] = {
@@ -350,6 +381,7 @@ def run_pipeline(
                     result, transferable_weight=scoring.transferable_weight,
                 ),
                 "zotero": asdict(sync) if sync else None,
+                "note": asdict(note_result) if note_result else None,
             }
             brief_results[id(paper)] = replace(
                 result, source=paper.source, source_id=paper.source_id,
@@ -358,13 +390,19 @@ def run_pipeline(
         pdf_note = f" · {_PDF_NOTES[sync.pdf]}" if sync and sync.pdf in _PDF_NOTES else ""
         detail = f" · {sync.error}" if sync and sync.error else ""
         records = "、".join(str(position[id(paper)]) for paper in members)
+        note_detail = ""
+        if note_result:
+            note_detail = (f" · 笔记：{note_result.path}"
+                           if note_result.completed else
+                           f" · 笔记未生成：{note_result.detail or note_result.status}")
         brief_notes.append(
-            f"- 报告记录 {records} · {labels[status]}{actions}{pdf_note}{detail}"
+            f"- 报告记录 {records} · {labels[status]}{actions}{pdf_note}{detail}{note_detail}"
         )
         written_here = bool(sync and sync.completed)
         if written_here:
             written += 1
         entries.append({
+            "note_path": note_result.path if note_result and note_result.completed else "",
             "title": representative.title,
             "record": records,
             "status": status,
@@ -395,6 +433,7 @@ def run_pipeline(
         "apply": apply,
         "score_requested": score,
         "zotero_requested": zotero,
+        "notes_requested": notes,
         "zotero_error": zotero_error,
         "pending": pending,
     }, data_dir, markdown=brief, keep=config.project.keep_reports)

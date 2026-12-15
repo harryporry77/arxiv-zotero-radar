@@ -140,3 +140,53 @@ def test_m5_cli_malformed_xml_has_clean_exit(m5_cli_workspace, capsys):
     assert "UTF-8 Atom XML" in err
     assert "Traceback" not in err and "private-error-content" not in err
     assert _latest(m5_cli_workspace)["count"] == 0
+
+
+def test_cli_apply_uses_saved_zotero_credential(m5_cli_workspace, monkeypatch, capsys):
+    from paper_radar.config import load_config
+    from paper_radar.pipeline import _connect_zotero
+    from paper_radar.sinks.zotero import ZoteroClient
+    from paper_radar.zotero_auth import save_credential
+
+    workspace = m5_cli_workspace
+    monkeypatch.setattr("paper_radar.zotero_auth._restrict_permissions", lambda path: None)
+    save_credential(workspace / "data/credentials/zotero.json", "K" * 32, "test-instance")
+    (workspace / "config.toml").write_text("[project]\ndata_dir = 'data'\n", encoding="utf-8")
+    monkeypatch.setattr(ZoteroClient, "read_collections", lambda self: [])
+    client, error = _connect_zotero(load_config(workspace / "config.toml"), apply=True)
+    assert error == ""
+    assert client.config.local_key == "K" * 32
+    assert "K" * 32 not in capsys.readouterr().out
+
+
+def test_cli_apply_reports_corrupt_saved_credential(m5_cli_workspace, capsys):
+    workspace = m5_cli_workspace
+    path = workspace / "data/credentials/zotero.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("corrupt", encoding="utf-8")
+    assert main(["run", "--offline", str(ATOM), "--zotero", "--apply"]) == 1
+    error = capsys.readouterr().err
+    assert "损坏" in error and "zotero-auth" in error
+    assert _latest(workspace)["zotero_error"]
+
+
+def test_cli_notes_reports_missing_key_without_blocking_brief(m5_cli_workspace, capsys):
+    from paper_radar.notes import NoteResult
+
+    def fail_note(*args, **kwargs):
+        return NoteResult(source="arxiv", source_id="2611.12345v1", status="error",
+                          detail="未配置模型服务密钥")
+
+    import paper_radar.pipeline as pipeline
+    original_generate_note = pipeline.generate_note
+    pipeline.generate_note = fail_note
+    try:
+        assert main(["run", "--offline", str(ATOM), "--notes", "--apply"]) == 1
+        report = _latest(m5_cli_workspace)
+        assert report["notes_requested"] is True
+        assert report["count"] == 2 and report["pending"] == 2
+        assert all(entry["note"]["status"] == "error" for entry in report["processing"])
+        assert "密钥" in (m5_cli_workspace / "data/latest.md").read_text(encoding="utf-8")
+        assert "待处理" in capsys.readouterr().err
+    finally:
+        pipeline.generate_note = original_generate_note
