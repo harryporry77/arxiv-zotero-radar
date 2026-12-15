@@ -1,6 +1,8 @@
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from types import SimpleNamespace
 
 import pytest
 
@@ -135,13 +137,26 @@ def test_credential_rejects_unsafe_key(tmp_path):
 
 
 def test_windows_permission_failure_does_not_leave_readable_key(tmp_path, monkeypatch):
-    path = tmp_path / "zotero.json"
     import subprocess
+
+    from paper_radar import zotero_auth
 
     def fail(*args, **kwargs):
         return subprocess.CompletedProcess(args, 1)
 
+    # Exercise the Windows ACL branch even when this regression test runs on Linux.
+    monkeypatch.setattr(zotero_auth, "os", SimpleNamespace(
+        name="nt",
+        environ={"USERDOMAIN": "TEST", "USERNAME": "radar"},
+        O_WRONLY=os.O_WRONLY,
+        O_CREAT=os.O_CREAT,
+        O_TRUNC=os.O_TRUNC,
+        O_NOFOLLOW=getattr(os, "O_NOFOLLOW", 0),
+        open=os.open,
+        fdopen=os.fdopen,
+    ))
     monkeypatch.setattr(subprocess, "run", fail)
+    path = tmp_path / "zotero.json"
     with pytest.raises(ZoteroError, match="拒绝保存"):
         save_credential(path, TOKEN, SERVER)
     # Failed permission hardening must remove the plaintext credential.
