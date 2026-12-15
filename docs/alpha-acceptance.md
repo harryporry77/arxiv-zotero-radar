@@ -2,7 +2,7 @@
 
 本清单记录发布门槛；已勾选项仅表示对应范围已验证，不代表整个版本已通过发布验收。目标：研究者能自行指定兴趣，从干净安装走到论文简报与可恢复的 Zotero 整理。
 
-已勾选项对应的验证记录见[发布验收](release-validation-2026-12-15.md)。最终提交的托管 CI、Linux 实机与外部试用仍待完成。
+已勾选项对应的验证记录见[发布验收](release-validation-2026-12-15.md)。最终提交的托管 CI 已通过；Linux 实机与外部试用仍待完成。
 
 ## 1. 自定义兴趣
 
@@ -18,7 +18,7 @@
 
 ## 2. 干净安装与演示
 
-- [x] Windows 和 Linux CI 均通过；记录实际 Python 版本（早先提交的 GitHub Actions：ubuntu-latest 与 windows-latest，Python 3.11 与 3.14，四个 job 全部通过；最终提交仍需重新确认）。
+- [x] Windows 和 Linux CI 均通过；记录实际 Python 版本（最终功能提交 `ea41b1f` 的 GitHub Actions：ubuntu-latest 与 windows-latest，Python 3.11 与 3.14，四个 job 全部通过）。
 - [x] wheel 与 sdist 可安装，已安装入口可调用（Windows，仓库外独立安装）。
 - [x] 无模型密钥、无 Zotero 时，文档中的离线演示能生成报告。
 - [x] 错误配置产生清楚的非零退出与修复提示，不泄露密钥（真实子进程验证 TOML 语法、类型、URL 凭据、缺失配置文件；`test_m5_cli_bad_config_has_clean_exit`）。

@@ -14,7 +14,7 @@
 | 仓库外 wheel 安装及离线入口 | 2 篇样例处理成功 |
 | 仓库外 sdist 安装及离线入口 | 2 篇样例处理成功 |
 
-最近一次已记录的托管 CI 早于本次授权与笔记改动；最终提交的 Windows/Linux CI 仍需推送后确认。
+最终功能提交 `ea41b1f` 的托管 CI 已通过：GitHub Actions 在 ubuntu-latest 与 windows-latest 上分别运行 Python 3.11、3.14，四个 job 全部通过测试、Ruff、构建及 wheel/sdist 安装冒烟（[运行记录](https://github.com/harryporry77/arxiv-zotero-radar/actions/runs/49495144618)）。首轮 Linux 失败来自测试未进入模拟的 Windows ACL 分支，修复后复验通过。
 
 ## 真实服务与全链路
 
@@ -42,4 +42,4 @@
 - 50–100 篇人工标注的推荐质量评估。
 - 3–5 名外部研究者试用，至少包含一名非音频方向用户。
 - 更广泛的 Zotero 版本与操作系统组合验证。
-- 最终提交的托管 CI、发布标签与 GitHub Release。
+- 发布标签与 GitHub Release。
