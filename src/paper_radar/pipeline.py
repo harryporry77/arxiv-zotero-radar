@@ -233,7 +233,7 @@ def _sync(
     apply: bool,
     unavailable: str,
     reading_note: str = "",
-    refresh_affiliations: bool = False,
+    update_reading_note: bool = False,
 ) -> ZoteroResult:
     if client is None:
         return ZoteroResult("retryable", error=unavailable)
@@ -253,7 +253,7 @@ def _sync(
         classification=result.decision,
         note=note,
         reading_note=reading_note,
-        refresh_affiliations=refresh_affiliations,
+        update_reading_note=update_reading_note,
     )
 
 
@@ -436,7 +436,7 @@ def run_pipeline(
                 apply=apply,
                 unavailable=zotero_error,
                 reading_note=reading_note,
-                refresh_affiliations=affiliations,
+                update_reading_note=True,
             )
             if sync.completed:
                 status = "zotero_complete"

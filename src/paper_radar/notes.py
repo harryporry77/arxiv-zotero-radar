@@ -14,7 +14,6 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .affiliations import affiliation_summary
@@ -209,7 +208,6 @@ def _literal(value: str) -> str:
 
 
 def render_note(paper: Paper, sections: dict[str, str | list[str]], *, model: str) -> str:
-    authors = "、".join(_literal(author.name) for author in paper.authors) or "摘要未说明"
     arxiv_id = paper.arxiv_id or next(
         (
             match.group(0)
@@ -220,18 +218,9 @@ def render_note(paper: Paper, sections: dict[str, str | list[str]], *, model: st
     )
     if not paper.arxiv_id and arxiv_id:
         paper.arxiv_id = arxiv_id
-    url = paper.url if paper.url.startswith(("http://", "https://")) else ""
-    safe_url = quote(url, safe=":/?#[]@!$&'*+,;=%")
-    link = safe_url or "不可用"
     lines = [
         f"# {_literal(paper.title) or '标题不可用'}",
         "",
-        f"- 来源：{_literal(paper.source)} / {_literal(paper.source_id)}",
-        f"- 作者：{authors}",
-        f"- 发布日期：{_literal(paper.published) or '摘要未说明'}",
-        f"- DOI：{_literal(paper.doi) or '元数据未提供'}",
-        f"- arXiv：{_literal(paper.arxiv_id) or '元数据未提供'}",
-        f"- 链接：{link}",
         f"- 笔记模型：{_literal(model)}",
         "- 证据范围：笔记正文仅依据标题、摘要与元数据；作者单位如已补充，则来自首页 PDF 或元数据。",
         "",
@@ -291,7 +280,7 @@ def _cache_fingerprint(paper: Paper, scoring_config, notes_config: NotesConfig, 
         "arxiv_id": paper.arxiv_id,
         "scoring": scoring,
         "notes": asdict(notes_config),
-        "version": 1,
+        "version": 2,
     }
     return hashlib.sha256(
         json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode() + b"\n" + body

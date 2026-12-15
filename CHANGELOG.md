@@ -34,6 +34,7 @@
 - Add `radar run --notes` to generate cached, structured Chinese Markdown reading notes per paper from abstracts and metadata only; note failures do not block briefs or Zotero sync.
 - Attach generated reading notes to qualifying Zotero items with `--notes --zotero --apply`, tagged `paper-radar:reading-note`; reruns do not duplicate them.
 - Add optional `run --affiliations` enrichment from PDF first pages with strict author matching, metadata fallback, and author/institution counts in reports and reading notes; legacy Zotero notes gain a missing affiliation section without replacing existing sections.
+- Remove bibliographic rows duplicated by the Zotero parent item from reading-note headers and compact legacy notes during synchronization.
 
 ## 0.1.0 development baseline
 

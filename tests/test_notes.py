@@ -4,7 +4,7 @@ from threading import Thread
 
 import pytest
 
-from paper_radar.models import Paper
+from paper_radar.models import Author, Paper
 from paper_radar.notes import NotesConfig, generate_note, render_note
 from paper_radar.scoring import ScoringConfig
 
@@ -181,4 +181,16 @@ def test_render_note_missing_metadata():
     value.url = ""
     rendered = render_note(value, SECTIONS, model="test-model")
     assert "# 标题不可用" in rendered
-    assert "链接：不可用" in rendered
+    assert "笔记模型：test-model" in rendered
+
+
+def test_render_note_does_not_repeat_bibliographic_header():
+    value = paper()
+    value.authors = [Author("Example Author", "Fish Audio")]
+    rendered = render_note(value, SECTIONS, model="test-model")
+    for metadata in (
+        "- 来源：", "- 作者：", "- 发布日期：", "- DOI：", "- arXiv：", "- 链接：",
+        "https://arxiv.org/", "10.5555/test", "2401.12345", "2024-01-03",
+    ):
+        assert metadata not in rendered
+    assert rendered.count("Fish Audio") == 2  # institution count and author mapping

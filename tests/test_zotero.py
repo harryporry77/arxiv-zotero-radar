@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -12,7 +13,7 @@ from paper_radar.sinks.zotero import (
     ZoteroClient,
     ZoteroConfig,
     _reading_note_html,
-    _refresh_affiliation_html,
+    _refresh_reading_note_html,
 )
 
 TOKEN = "T" * 32
@@ -273,7 +274,10 @@ def test_reading_note_is_created_once_and_separate_from_analysis(zotero):
 
 def _note_with_affiliations(summary="未找到可确认的作者单位。"):
     return (
-        "# Reading notes\n\n- DOI：10.1234/example\n- 链接：https://example.org/paper\n\n"
+        "# Reading notes\n\n- 来源：arxiv / 2401.12345v1\n- 作者：Yifan Cheng\n"
+        "- 发布日期：2024-01-03\n- DOI：10.1234/example\n- arXiv：2401.12345\n"
+        "- 链接：https://example.org/paper\n"
+        "- 笔记模型：ecnu-max\n- 证据范围：仅依据摘要。\n\n"
         + (
             "## 作者单位统计\n\n" + summary + "\n\n"
             "- 已匹配 0 / 1 位作者；1 位未注明。\n"
@@ -303,12 +307,12 @@ def test_reading_note_affiliation_refresh_preserves_other_edits(zotero):
 
     updated = _note_with_affiliations("- Fish Audio：1 位作者\n- 已匹配 1 / 1 位作者；0 位未注明。")
     preview = client.sync_paper(
-        paper(), apply=False, reading_note=updated, refresh_affiliations=True,
+        paper(), apply=False, reading_note=updated, update_reading_note=True,
     )
-    assert preview.actions == ("refresh_reading_note_affiliations",)
+    assert preview.actions == ("update_reading_note",)
     assert all(method == "GET" for method, *_ in fake.requests[requests:])
     applied = client.sync_paper(
-        paper(), apply=True, reading_note=updated, refresh_affiliations=True,
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
     )
     assert applied.completed
     refreshed = fake.rows[key]["data"]["note"]
@@ -317,18 +321,24 @@ def test_reading_note_affiliation_refresh_preserves_other_edits(zotero):
     section = refreshed[
         refreshed.index("<h2>作者单位统计</h2>"):refreshed.index("<h2>一句话概括</h2>")
     ]
-    assert refreshed.replace(section, "") == before
+    without_affiliations = refreshed.replace(section, "")
+    compact = before
+    for label in ("来源", "作者", "发布日期", "DOI", "arXiv", "链接"):
+        compact = re.sub(rf"<li>{label}：.*?</li>", "", compact)
+    assert compact == without_affiliations
     assert client.sync_paper(
-        paper(), apply=True, reading_note=updated, refresh_affiliations=True,
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
     ).status == "unchanged"
 
-    # A note that already has affiliation statistics is never overwritten.
+    # On the next run, both the compact header and manually edited affiliation
+    # statistics are preserved.
+    assert "DOI：10.1234/example" not in refreshed
     edited = refreshed.replace(
         "<li>Fish Audio：1 位作者</li>", "<li>Fish Audio：99 位作者</li>",
     )
     fake.rows[key]["data"]["note"] = edited
     preserved = client.sync_paper(
-        paper(), apply=True, reading_note=updated, refresh_affiliations=True,
+        paper(), apply=True, reading_note=updated, update_reading_note=True,
     )
     assert preserved.status == "unchanged"
     assert fake.rows[key]["data"]["note"] == edited
@@ -344,11 +354,14 @@ def test_affiliation_refresh_handles_escaped_markdown_link_notes():
     generated = _note_with_affiliations(
         "- Fish Audio：18 位作者\n- 已匹配 1 / 1 位作者；0 位未注明。"
     )
-    refreshed = _refresh_affiliation_html(html, generated)
+    html = html.replace("<li>", "<li>\n").replace("</li>", "\n</li>")
+    refreshed = _refresh_reading_note_html(html, generated)
     assert refreshed is not None
     assert "Fish Audio：18 位作者" in refreshed
-    assert "<li>DOI：10.1234/example</li>" in refreshed
+    assert "<li>DOI：10.1234/example</li>" not in refreshed
+    assert "<li>作者：Yifan Cheng</li>" not in refreshed
     assert "保留这段手工润色" in refreshed
+    assert "作者与单位" in refreshed
 
 
 @pytest.mark.parametrize("stored_doi", [

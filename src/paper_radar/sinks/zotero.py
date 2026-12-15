@@ -292,7 +292,7 @@ class ZoteroClient:
     def sync_paper(
         self, paper: Paper, *, apply: bool = False, tags: tuple[str, ...] = (),
         classification: str = "", note: str = "", reading_note: str = "",
-        refresh_affiliations: bool = False,
+        update_reading_note: bool = False,
     ) -> ZoteroResult:
         """Check the live library and optionally write the proposed changes for one paper."""
         result = ZoteroResult("preview")
@@ -366,9 +366,9 @@ class ZoteroClient:
                     reading_note_update = (key, row_version, data)
             create_reading_note = reading_note and reading_note_update is None
             reading_note_changed = False
-            if reading_note and reading_note_update is not None and refresh_affiliations:
+            if reading_note and reading_note_update is not None and update_reading_note:
                 key, row_version, data = reading_note_update
-                html = _refresh_affiliation_html(data["note"], reading_note)
+                html = _refresh_reading_note_html(data["note"], reading_note)
                 if html is not None:
                     reading_note_update = (key, row_version, {**data, "note": html})
                     reading_note_changed = True
@@ -408,7 +408,7 @@ class ZoteroClient:
             if create_reading_note:
                 actions.append("create_reading_note")
             elif reading_note_changed:
-                actions.append("refresh_reading_note_affiliations")
+                actions.append("update_reading_note")
             if pdf == "pending":
                 actions.append(f"{self.config.pdf_mode}_pdf")
             result = replace(result, actions=tuple(actions), pdf=pdf)
@@ -429,7 +429,7 @@ class ZoteroClient:
                     "note": _reading_note_html(reading_note),
                     "tags": [{"tag": _READING_NOTE_TAG}],
                 }, version)
-            elif "refresh_reading_note_affiliations" in actions:
+            elif "update_reading_note" in actions:
                 key, row_version, data = reading_note_update
                 _, version = self._write({
                     "key": key, "version": row_version,
@@ -545,32 +545,47 @@ _AFFILIATION_HEADING = "作者单位统计"
 _AFFILIATION_END = "作者与单位"
 
 
-def _refresh_affiliation_html(existing: str, generated: str) -> str | None:
-    """Insert affiliations into legacy notes without replacing any existing section.
+def _compact_note_header(existing: str) -> str | None:
+    """Remove the duplicated bibliography from notes created before v0.2 headers.
 
-    Existing affiliation sections may contain manual edits, so they are never
-    replaced. The only metadata correction is the old ambiguous DOI placeholder;
-    it is changed only when the source now supplies a DOI.
+    Only exact metadata rows are removed. Author/unit mappings, the evidence
+    statement, the disclaimer, and all body content remain untouched.
     """
-    if "作者单位统计" in existing or "作者与单位" in existing:
+    if existing.count("<h1>") != 1:
         return None
-    start = generated.find("## " + _AFFILIATION_HEADING + "\n")
-    end = generated.find("### " + _AFFILIATION_END + "\n")
-    if start < 0 or end < 0:
+    end = existing.find("<h2>", existing.find("</h1>"))
+    if end < 0:
         return None
-    section_end = generated.find("\n## ", end + 1)
-    section = generated[start:section_end if section_end >= 0 else len(generated)]
-    html = _reading_note_html(section)
-    insert_at = existing.find("<h2>")
-    if insert_at < 0:
-        return None
-    updated = existing[:insert_at] + html + "\n" + existing[insert_at:]
-    doi = re.search(r"(?m)^- DOI：(.+)$", generated)
-    if doi is not None:
-        updated = updated.replace(
-            "<li>DOI：摘要未说明</li>", "<li>DOI：" + escape(doi.group(1)) + "</li>",
+    header, rest = existing[:end], existing[end:]
+    for label in ("来源", "作者", "发布日期", "DOI", "arXiv", "链接"):
+        header, count = re.subn(
+            rf"<li>\s*{label}：.*?</li>", "", header, flags=re.DOTALL,
         )
-    return updated if updated != existing else None
+        if count != 1:
+            return None
+    return header + rest
+
+
+def _refresh_reading_note_html(existing: str, generated: str) -> str | None:
+    """Migrate legacy headers and add a missing affiliation section if needed.
+
+    Manual affiliation sections are preserved. Header migration only removes
+    metadata rows duplicated by the Zotero parent item.
+    """
+    compact = _compact_note_header(existing)
+    current = compact if compact is not None else existing
+    if "作者单位统计" not in current and "作者与单位" not in current:
+        start = generated.find("## " + _AFFILIATION_HEADING + "\n")
+        end = generated.find("### " + _AFFILIATION_END + "\n")
+        if start < 0 or end < 0:
+            return compact
+        section_end = generated.find("\n## ", end + 1)
+        section = generated[start:section_end if section_end >= 0 else len(generated)]
+        insert_at = current.find("<h2>")
+        if insert_at < 0:
+            return compact
+        current = current[:insert_at] + _reading_note_html(section) + "\n" + current[insert_at:]
+    return current if current != existing else None
 
 
 def _reading_note_html(markdown: str) -> str:
