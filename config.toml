@@ -111,6 +111,20 @@ max_retry_delay = 30.0
 # 默认关闭：开启后这些内容会离开本机。也可用 --library-context 临时开启。
 use_library_context = false
 
+# ---------------------------------------------------------------- AI Markdown 阅读笔记
+# 用 --notes 临时开启，或在这里设 enabled = true。
+[notes]
+enabled = false
+# 相对于 data_dir；每篇生成独立 Markdown。
+output_dir = "notes"
+timeout = 90
+retries = 1
+retry_backoff = 1.0
+max_retry_delay = 30.0
+min_interval = 0
+# 每轮最多生成多少篇；0 表示不限。仅基于摘要，不读取 PDF。
+max_notes = 0
+
 # ---------------------------------------------------------------- Zotero
 # 默认只预览；加 --apply 才会写入。
 [zotero]

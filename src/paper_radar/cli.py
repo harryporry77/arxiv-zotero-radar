@@ -14,6 +14,8 @@ from .doctor import render, run_checks
 from .pipeline import discover, run_pipeline
 from .sinks import json_out
 from .sinks.console import RunSummary, render_summary
+from .sinks.zotero import ZoteroError
+from .zotero_auth import authorize, credential_path, save_credential
 
 
 def _show_source_errors(errors: dict[str, str]) -> None:
@@ -45,6 +47,7 @@ def cmd_run(args: argparse.Namespace, config: Config) -> int:
     result = run_pipeline(
         config, offline=args.offline, score=args.score, zotero=args.zotero, apply=args.apply,
         reconsider=getattr(args, "reconsider", False),
+        notes=getattr(args, "notes", False) or config.notes.enabled,
     )
     summary = RunSummary.from_run(result, zotero_requested=args.zotero)
     print(render_summary(summary))
@@ -64,6 +67,23 @@ def cmd_doctor(args: argparse.Namespace, config: Config) -> int:
     return 0 if report.ok else 1
 
 
+def cmd_zotero_auth(args: argparse.Namespace, config: Config) -> int:
+    if not 1 <= args.timeout <= 600:
+        print("授权等待时间必须在 1–600 秒之间。", file=sys.stderr)
+        return 1
+    try:
+        key, server_id, remember = authorize(config.zotero, timeout=args.timeout)
+        save_credential(credential_path(config.zotero, config.resolve_data_dir()),
+                        key, server_id)
+    except ZoteroError as exc:
+        print(f"Zotero 授权失败：{exc}", file=sys.stderr)
+        return 1
+    scope = "持久授权" if remember else "单次授权（下次写入前需重新授权）"
+    print(f"Zotero 授权成功：{scope}。密钥已保存到私有 data/credentials 目录（随输出 data_dir）。")
+    print("如不希望保留授权，可在 Zotero 设置 → 高级中清除写入授权，并删除该凭据文件。")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="radar", description="论文雷达")
     parser.add_argument("--config", type=Path, help="指定 TOML 配置文件")
@@ -72,11 +92,17 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="发现、生成简报并按需同步到 Zotero")
     doctor = commands.add_parser("doctor", help="检查代理、数据源、Zotero 与模型服务")
     doctor.set_defaults(func=cmd_doctor)
+    zotero_auth = commands.add_parser("zotero-auth", help="通过 Zotero 桌面对话框授权本机写入")
+    zotero_auth.add_argument("--timeout", type=float, default=120,
+                             help="等待桌面确认的最长秒数（默认 120，上限 600）")
+    zotero_auth.set_defaults(func=cmd_zotero_auth)
     for command in (fetch, run):
         command.add_argument("--offline", type=Path, metavar="XML", help="从本地 Atom XML 读取候选")
     fetch.set_defaults(func=cmd_fetch)
     run.set_defaults(func=cmd_run)
     run.add_argument("--score", action="store_true", help="请求模型评分")
+    run.add_argument("--notes", action="store_true",
+                     help="为每篇论文生成结构化中文 Markdown 阅读笔记")
     run.add_argument("--zotero", action="store_true", help="生成 Zotero 同步计划")
     run.add_argument("--apply", action="store_true", help="写状态和缓存，并执行 Zotero 同步")
     run.add_argument(

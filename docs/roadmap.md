@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestones M1–M5 are implemented on the development branch and pass 116 tests on Windows Python 3.11 and 3.14. M4 and M6 still need live interoperability and hosted-CI evidence before this is called stable. Each gate below is what remains to verify before advertising the corresponding capability; the names are proposed GitHub milestone labels.
+Milestones M1–M5 are implemented. The current worktree passes 294 tests locally on Windows with Python 3.11 and 3.14; the last recorded hosted-CI run passed 265 tests on Windows and Linux and predates the authorization and notes changes. Zotero persistent authorization, linked and stored PDFs, real writes, and repeat-run idempotence have now been live-verified. M6 (release) still needs hosted CI for the final commit and a tagged release. Each gate below is what remains to verify before advertising the corresponding capability.
 
 | Milestone | Acceptance gate |
 | --- | --- |
@@ -22,10 +22,10 @@ Milestones M1–M5 are implemented on the development branch and pass 116 tests 
 
 | Area | Implemented | Still required |
 | --- | --- | --- |
-| Sources and state | arXiv, OpenAlex, Crossref, identifier normalization, conservative title matching, SQLite success tracking | Hosted CI evidence; OpenAlex keyed paging exercised only offline |
-| Scoring and briefs | Three-axis scoring, strict validation, backoff/`Retry-After`, cache invalidation, Chinese briefs | Small human-labelled evaluation of recommendation quality |
-| Zotero | Read, preview, explicit apply, collections/tags/notes, linked and restricted stored PDFs | Real desktop interaction with the official authorization flow on a dedicated test library |
-| CLI and config | `radar run`, `fetch` compatibility, configurable research interests, two example profiles, unique snapshots, scoped state | External first-run trial with users outside the audio field |
-| Release | Wheels and sdist, CI workflow, changelog, community files | Hosted CI run, tagged release, citation metadata |
+| Sources and state | arXiv, OpenAlex, Crossref, DOAJ, identifier normalization, conservative title matching, SQLite success tracking that only archives papers which reached the library | OpenAlex keyed paging exercised only offline |
+| Scoring and briefs | Two scoring backends (chat and structured decision), strict validation, cache invalidation, tier thresholds, borderline flagging, decision reasoning, optional library context, Chinese briefs and terminal summary | Small human-labelled evaluation of recommendation quality |
+| Zotero | Read, preview, explicit apply, collections/tags/notes, linked and stored PDFs; real writes, link-to-stored conversion, repeat-run idempotence, and official desktop authorization with owner-only persistent credential storage verified | External multi-user trials and broader desktop/version coverage |
+| CLI and config | `run`, `fetch`, `doctor`, `--reconsider`, `--library-context`, configurable interests, three example profiles, snapshot retention, scoped state | External first-run trial with users outside the audio field |
+| Release | Wheels and sdist, hosted CI on Windows and Linux, changelog, community files, CITATION | Tagged release |
 
 Later v0.3+ candidates include the built-in Zotero authorization flow, a re-triage command that reuses stored scores, vector retrieval, topic clustering, Obsidian export, and a stable plugin interface.

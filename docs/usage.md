@@ -4,7 +4,7 @@
 
 ```text
 radar [--config TOML] fetch [--offline XML]
-radar [--config TOML] run [--offline XML] [--score] [--zotero] [--apply] [--library-context]
+radar [--config TOML] run [--offline XML] [--score] [--notes] [--zotero] [--apply] [--library-context]
 radar [--config TOML] doctor
 ```
 
@@ -39,11 +39,12 @@ radar --config config.local.toml run --score --zotero --apply
 | `[sources.doaj]` | `enabled`、`query`、`from_date`、`to_date`、`max_results`、`page_size`（1–100）、`timeout`、`retries`、`user_agent`。默认禁用。 |
 | `[llm]` | `base_url`、`model`（示例 `ecnu-max`）、`api_key_env`（默认 `ECNU_API_KEY`）。`provider` 保留为兼容字段。端点须支持 `POST /chat/completions`。 |
 | `[scoring]` | `focus`、`transferable_weight`（默认 0.8）、`novelty_floor`（默认 0.5）、`enabled`、`timeout`（默认 60 秒）、`retries`、`retry_backoff`、`max_retry_delay`、`temperature`（默认不发送）、`samples`（默认 1，最多 5）、`decision_margin`（默认 0.5）、`min_interval`（默认 0，最多 300 秒）、`use_library_context`（默认 false）、`backend`（`chat` 或 `decision`）、`note_threshold`（默认 8）、`review_threshold`（默认 6）、`brief_threshold`（默认 4）。调用模型仍需要 `--score`。 |
+| `[notes]` | `enabled`（默认 false）、`output_dir`（默认 `notes`）、`timeout`（默认 90 秒）、`retries`、`retry_backoff`、`max_retry_delay`、`min_interval`、`max_notes`（0 表示不限）。 |
 | `[zotero]` | `base_url`（默认 `http://127.0.0.1:23119`）、`library`（默认 `users/0`，也可使用 `groups/<ID>`）、可选 `collection_key`、`pdf_mode`（`link`、`store`、`skip`）、`timeout`、`max_pdf_bytes`。 |
 
 OpenAlex 和 Crossref 的发布日期包含两端，接受 TOML 日期或带引号的 `YYYY-MM-DD`。省略任一端代表该方向不限日期。OpenAlex 密钥环境变量默认 `OPENALEX_API_KEY`。匿名访问有有限配额，当前客户端在匿名模式下只处理单页，`max_results` 应小于或等于 `page_size`。Crossref 联系邮箱可写在私有配置中。[OpenAlex 认证说明](https://help.openalex.org/api/authentication/)
 
-模型配置中的名称由服务或用户定义，评分与模型能力取决于配置的后端。公开配置只保留环境变量名。运行时从配置指定的环境变量取模型和 OpenAlex 密钥，执行 Zotero 写入时从 `ZOTERO_LOCAL_API_KEY` 取本地 bearer key。Zotero 写入需要支持本地写 API 的 Zotero 10 或更新版本。当前 CLI 假定调用者已有可复用的授权密钥，需要按官方流程取得并授权。该流程尚未集成到 CLI。[Zotero 本地 API 文档](https://www.zotero.org/support/dev/web_api/v3/local_api)
+模型配置中的名称由服务或用户定义，评分与模型能力取决于配置的后端。公开配置只保留环境变量名。运行时从配置指定的环境变量取模型和 OpenAlex 密钥，执行 Zotero 写入时从 `ZOTERO_LOCAL_API_KEY` 取本地 bearer key。Zotero 写入需要支持本地写 API 的 Zotero 10 或更新版本。推荐运行 `radar zotero-auth`：Zotero 会显示官方授权对话框，选择 **Always Allow** 获得可复用密钥。密钥保存到输出目录下的 `credentials/zotero.json`，Windows 上限制为当前用户访问，不会进入报告或 Git；CLI 不会打印密钥。`run --apply` 优先使用 `ZOTERO_LOCAL_API_KEY`，未设置时读取该文件。拒绝授权会停止写入；单次授权会在首次写入后失效，需要重新运行授权命令。[Zotero 本地 API 文档](https://www.zotero.org/support/dev/web_api/v3/local_api)
 
 ### 自定义研究兴趣
 
@@ -79,6 +80,14 @@ focus = "金属材料疲劳与裂纹扩展，优先考虑可验证的寿命预�
 遇到 429 且服务端没给等待时间时，客户端至少退避 15 秒再重试，而不是用亚秒级退避白白耗尽重试次数。
 
 `scoring.timeout` 默认 60 秒，上限 120 秒。实测一次真实评分响应约 20 秒，旧的 20 秒默认值会把正常响应判成超时。慢模型或网络较差时可在 `[scoring]` 调高。
+
+### AI Markdown 阅读笔记
+
+`radar run --notes` 为每篇有摘要的论文生成独立 Markdown 文件，默认保存到 `data/notes/`。笔记包含一句话概括、研究问题、方法、主要发现、贡献、局限与证据边界、可借鉴点、待思考与追问，以及原始摘要和来源链接。可与 `--score`、`--zotero` 同时使用。
+
+笔记只发送标题、摘要、作者、日期、标识和分类给已配置的模型服务，**不读取或发送 PDF、Zotero 摘要正文与附件**。提示词要求不得编造摘要未提供的实验细节，并在证据不足时标为“摘要未说明”。AI 笔记可能有误，引用前应核对原文。
+
+成功笔记会写入 `data/note-cache/` 以便 `--apply` 重跑复用；失败不会缓存，也不会阻止简报或 Zotero 同步，但本轮返回非零退出码。可用 `notes.max_notes` 限制每轮调用量，`notes.output_dir` 更改输出目录。`--notes` 与 `notes.enabled = true` 均可开启，是否开启也计入工作流状态作用域。
 
 ### 评分后端
 
@@ -208,6 +217,7 @@ export HTTP_PROXY=http://127.0.0.1:7900
 
 ```sh
 radar doctor
+radar [--config TOML] zotero-auth [--timeout 120]
 ```
 
 一次性检查代理端口、各数据源连通性、Zotero 本地 API 和模型服务。只发少量只读请求，**不写 Zotero、不提交状态、不写评分缓存**。
@@ -233,8 +243,10 @@ radar doctor
 ## Python 接口与验证
 
 - `paper_radar.config.load_config(path=None)` 加载配置和各模块适配器配置。环境密钥在主动调用阶段解析。
-- `paper_radar.pipeline.discover(config, offline=None)` 返回原始候选和按来源归类的错误。 `run_pipeline(config, *, offline=None, score=False, zotero=False, apply=False)` 执行一次工作流并返回报告路径、候选数、错误和待处理数。
-- `paper_radar.pipeline.workflow_state(config, *, offline, score, zotero_server_id="")` 返回相同工作流配置对应的 `SeenState`。
+- `paper_radar.pipeline.run_pipeline(config, *, offline=None, score=False, notes=False, zotero=False, apply=False, reconsider=False)` 执行一次工作流并返回报告路径、候选数、错误和待处理数。
+- `paper_radar.pipeline.workflow_state(config, *, offline, score, zotero_server_id="", notes=False)` 返回相同工作流配置对应的 `SeenState`。
+- `paper_radar.zotero_auth.authorize(config, *, timeout=120)` 触发 Zotero 官方授权对话框；`save_credential` / `load_credential` 管理私有本地凭据。
+- `paper_radar.pipeline.discover(config, offline=None)` 返回原始候选和按来源归类的错误。
 - `paper_radar.sinks.json_out.write_json(papers, data_dir)` 写出兼容的 `fetch` 产物。 `write_reports(payload, data_dir, *, markdown=None)` 写出唯一运行快照并更新最新入口。可使用 `paper_radar.sinks.markdown_out.render_brief(papers, results)` 从内存数据离线重现候选简报。
 
-M5 在 Windows 本地验证。Python 3.11 和 3.14 的整套 pytest 测试各通过 117 项，Ruff 通过，并用 `uv build` 构建 wheel 及 sdist。在干净的 Python 3.11 环境安装 wheel，运行真实 `radar` 入口处理两篇离线样例。模型和 Zotero 集成测试使用回环地址模拟服务，来源失败使用本地替身验证。模型端点、真实 Zotero 写入和托管 CI 结果均未在本次验收中验证。后续真实 arXiv 抓取配合本地兼容网关评分、以及只读 Zotero 预览已单独冒烟，详见[已知问题](known-issues.md)。
+Windows 本地发布验收中，Python 3.11 和 3.14 的整套 pytest 测试各通过 294 项，Ruff 与 `git diff --check` 通过，`uv build` 构建的 wheel 及 sdist 均在仓库外干净环境安装并处理两篇离线样例。除回环地址模拟测试外，已用真实 ECNU 服务完成评分与 Markdown 笔记，并用 Zotero 10.0.10 验证持久授权、写入、幂等重跑和 PDF 存储转换。完整证据与剩余发布项见[发布验收](release-validation-2026-12-15.md)。
