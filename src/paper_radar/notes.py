@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .affiliations import affiliation_summary
 from .models import Paper
 
 _MAX_RESPONSE_BYTES = 384 * 1024
@@ -115,8 +116,11 @@ def _normalize_section(name: str, value) -> str | list[str]:
         if name in _TEXT_SECTIONS:
             return value
         # Models sometimes serialize bullet lists as multiline strings.
-        items = [line.strip().removeprefix("- ").removeprefix("• ").strip()
-                 for line in value.splitlines() if line.strip()]
+        items = [
+            line.strip().removeprefix("- ").removeprefix("• ").strip()
+            for line in value.splitlines()
+            if line.strip()
+        ]
         return items or [value]
     if isinstance(value, list) and 1 <= len(value) <= 10:
         if any(not isinstance(item, str) or not item.strip() for item in value):
@@ -154,15 +158,17 @@ def _pace(min_interval: float) -> None:
     _last_request_at = time.monotonic()
 
 
-def _request_note(config: NotesConfig, body: bytes, key: str,
-                  endpoint: str) -> tuple[dict | None, str]:
+def _request_note(
+    config: NotesConfig, body: bytes, key: str, endpoint: str
+) -> tuple[dict | None, str]:
     opener = build_opener(_NoRedirect())
     for attempt in range(config.retries + 1):
         server_delay = 0.0
         _pace(config.min_interval)
         try:
             request = Request(
-                endpoint.rstrip("/") + "/chat/completions", data=body,
+                endpoint.rstrip("/") + "/chat/completions",
+                data=body,
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
             )
             with opener.open(request, timeout=config.timeout) as response:
@@ -191,39 +197,76 @@ def _request_note(config: NotesConfig, body: bytes, key: str,
             return None, f"{detail}，服务要求的等待时间超过上限，请稍后重试"
         if attempt == config.retries:
             break
-        time.sleep(max(min(config.max_retry_delay, config.retry_backoff * 2**attempt),
-                       server_delay))
+        time.sleep(
+            max(min(config.max_retry_delay, config.retry_backoff * 2**attempt), server_delay)
+        )
     return None, detail
 
 
 def _literal(value: str) -> str:
-    escaped = "".join(f"\\{ch}" if ch in "\\*_`[]()<>#|!{}&~" else ch
-                      for ch in value)
+    escaped = "".join(f"\\{ch}" if ch in "\\*_`[]()<>#|!{}&~" else ch for ch in value)
     return " ".join(escaped.split())
 
 
 def render_note(paper: Paper, sections: dict[str, str | list[str]], *, model: str) -> str:
     authors = "、".join(_literal(author.name) for author in paper.authors) or "摘要未说明"
+    arxiv_id = paper.arxiv_id or next(
+        (
+            match.group(0)
+            for value in (paper.url, paper.pdf_url)
+            if (match := re.search(r"(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*/\d{7})(?:v\d+)?", value))
+        ),
+        "",
+    )
+    if not paper.arxiv_id and arxiv_id:
+        paper.arxiv_id = arxiv_id
     url = paper.url if paper.url.startswith(("http://", "https://")) else ""
     safe_url = quote(url, safe=":/?#[]@!$&'*+,;=%")
-    link = f"[原始页面](<{safe_url}>)" if url else "不可用"
+    link = safe_url or "不可用"
     lines = [
-        f"# {_literal(paper.title) or '标题不可用'}", "",
+        f"# {_literal(paper.title) or '标题不可用'}",
+        "",
         f"- 来源：{_literal(paper.source)} / {_literal(paper.source_id)}",
         f"- 作者：{authors}",
         f"- 发布日期：{_literal(paper.published) or '摘要未说明'}",
-        f"- DOI：{_literal(paper.doi) or '摘要未说明'}",
-        f"- arXiv：{_literal(paper.arxiv_id) or '摘要未说明'}",
+        f"- DOI：{_literal(paper.doi) or '元数据未提供'}",
+        f"- arXiv：{_literal(paper.arxiv_id) or '元数据未提供'}",
         f"- 链接：{link}",
         f"- 笔记模型：{_literal(model)}",
-        "- 证据范围：仅依据标题、摘要与元数据；未阅读 PDF 全文。", "",
-        "> 本文由 AI 辅助生成，可能有误；引用或复现前请核对原文。", "",
+        "- 证据范围：笔记正文仅依据标题、摘要与元数据；作者单位如已补充，则来自首页 PDF 或元数据。",
+        "",
+        "> 本文由 AI 辅助生成，可能有误；引用或复现前请核对原文。",
+        "",
     ]
+    summary = affiliation_summary(paper)
+    lines.extend(["## 作者单位统计", ""])
+    if summary["institutions"]:
+        lines.extend(
+            f"- {_literal(item['name'])}：{item['author_count']} 位作者"
+            for item in summary["institutions"]
+        )
+    else:
+        lines.append("- 未找到可确认的作者单位。")
+    lines.extend(
+        [
+            f"- 已匹配 {summary['matched_authors']} / {summary['total_authors']} 位作者；"
+            f"{summary['unmatched_authors']} 位未注明。",
+            "- 统计口径：按单位去重并统计对应作者人数；单位缺失时不猜测。",
+            "",
+        ]
+    )
+    if paper.authors:
+        lines.extend(["### 作者与单位", ""])
+        for author in paper.authors:
+            units = "；".join(author.affiliation.split(";")) if author.affiliation else "未注明"
+            lines.append(f"- {_literal(author.name)}：{_literal(units)}")
+        lines.append("")
     for name, label in _SECTIONS:
         lines.extend([f"## {label}", ""])
         value = sections[name]
-        lines.extend([f"- {_literal(item)}" for item in value] if isinstance(value, list)
-                     else [value])
+        lines.extend(
+            [f"- {_literal(item)}" for item in value] if isinstance(value, list) else [value]
+        )
         lines.append("")
     abstract = (paper.abstract or "").strip() or "摘要未说明"
     lines.extend(["## 原始摘要", "", abstract, ""])
@@ -235,21 +278,33 @@ def _cache_fingerprint(paper: Paper, scoring_config, notes_config: NotesConfig, 
     for name in ("api_key", "enabled"):
         scoring.pop(name, None)
     evidence = {
-        "source": paper.source, "source_id": paper.source_id, "title": paper.title,
-        "abstract": paper.abstract, "authors": [author.name for author in paper.authors],
-        "published": paper.published, "doi": paper.doi, "arxiv_id": paper.arxiv_id,
-        "scoring": scoring, "notes": asdict(notes_config), "version": 1,
+        "source": paper.source,
+        "source_id": paper.source_id,
+        "title": paper.title,
+        "abstract": paper.abstract,
+        "authors": [
+            {"name": author.name, "affiliation": author.affiliation}
+            for author in paper.authors
+        ],
+        "published": paper.published,
+        "doi": paper.doi,
+        "arxiv_id": paper.arxiv_id,
+        "scoring": scoring,
+        "notes": asdict(notes_config),
+        "version": 1,
     }
-    return hashlib.sha256(json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()
-                          + b"\n" + body).hexdigest()
+    return hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode() + b"\n" + body
+    ).hexdigest()
 
 
 def write_note(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         delete=False) as handle:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as handle:
             temporary = Path(handle.name)
             handle.write(content)
         temporary.replace(path)
@@ -259,18 +314,29 @@ def write_note(path: Path, content: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def generate_note(paper: Paper, scoring_config, notes_config: NotesConfig, *,
-                  endpoint: str, output_dir: Path, cache_dir: Path | None = None,
-                  write_cache: bool = False, limit: int | None = None) -> NoteResult:
+def generate_note(
+    paper: Paper,
+    scoring_config,
+    notes_config: NotesConfig,
+    *,
+    endpoint: str,
+    output_dir: Path,
+    cache_dir: Path | None = None,
+    write_cache: bool = False,
+    limit: int | None = None,
+) -> NoteResult:
     identity = {"source": paper.source, "source_id": paper.source_id}
     if not (paper.abstract or "").strip():
         return NoteResult(**identity, status="skipped", detail="摘要不可用")
     if limit == 0:
         return NoteResult(**identity, status="skipped", detail="已达到本轮笔记数量上限")
     evidence = {
-        "title": paper.title, "abstract": paper.abstract,
+        "title": paper.title,
+        "abstract": paper.abstract,
         "authors": [author.name for author in paper.authors],
-        "published": paper.published, "doi": paper.doi, "arxiv_id": paper.arxiv_id,
+        "published": paper.published,
+        "doi": paper.doi,
+        "arxiv_id": paper.arxiv_id,
         "categories": paper.categories,
     }
     user_payload = {
@@ -278,13 +344,21 @@ def generate_note(paper: Paper, scoring_config, notes_config: NotesConfig, *,
         "paper": evidence,
         "instruction": "重点说明这篇论文与上述研究兴趣的关系，以及方法上的可借鉴之处。",
     }
-    body = json.dumps({
-        "model": scoring_config.model,
-        "messages": [{"role": "system", "content": _SYSTEM_PROMPT},
-                     {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)}],
-        **({"temperature": scoring_config.temperature}
-           if scoring_config.temperature is not None else {}),
-    }, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(
+        {
+            "model": scoring_config.model,
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+            **(
+                {"temperature": scoring_config.temperature}
+                if scoring_config.temperature is not None
+                else {}
+            ),
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
     cache_config = NotesConfig(**{**asdict(notes_config), "output_dir": "notes"})
     fingerprint = _cache_fingerprint(paper, scoring_config, cache_config, body)
     cache_path = cache_dir / f"{fingerprint}.json" if cache_dir else None
@@ -309,12 +383,15 @@ def generate_note(paper: Paper, scoring_config, notes_config: NotesConfig, *,
             except OSError:
                 pass
     slug = re.sub(r"[^A-Za-z0-9_-]+", "-", paper.title.encode("ascii", "ignore").decode())[:60]
-    slug = slug.strip("-") or hashlib.sha256(
-        f"{paper.source}:{paper.source_id}".encode()).hexdigest()[:12]
+    slug = (
+        slug.strip("-")
+        or hashlib.sha256(f"{paper.source}:{paper.source_id}".encode()).hexdigest()[:12]
+    )
     target = output_dir / f"{fingerprint[:12]}-{slug}.md"
     try:
         write_note(target, render_note(paper, sections, model=scoring_config.model))
     except OSError:
-        return NoteResult(**identity, status="error",
-                          detail="无法写入 Markdown 笔记，请检查目录权限")
+        return NoteResult(
+            **identity, status="error", detail="无法写入 Markdown 笔记，请检查目录权限"
+        )
     return NoteResult(**identity, status="generated", path=str(target), sections=sections)

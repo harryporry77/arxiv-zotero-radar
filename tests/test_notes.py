@@ -88,7 +88,8 @@ def test_generate_note_and_cache(note_server, tmp_path):
     assert "A [Test] Paper" not in first.path  # URL-safe filename, not raw Markdown.
     content = (output / first.path.split("/")[-1]).read_text(encoding="utf-8")
     assert "# A \\[Test\\] Paper: Streaming \\*Enhancement\\*" in content
-    assert "未阅读 PDF 全文" in content and "AI 辅助生成" in content
+    assert "笔记正文仅依据标题、摘要与元数据" in content and "AI 辅助生成" in content
+    assert "作者单位如已补充，则来自首页 PDF 或元数据" in content
     assert "## 原始摘要" in content
     payload = json.loads(fake.requests[0][1])
     assert payload["model"] == "ecnu-max"

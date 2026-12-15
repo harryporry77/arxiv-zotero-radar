@@ -22,6 +22,7 @@ from paper_radar.state.identity import normalize_doi
 _KEY = re.compile(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}")
 _ARXIV = r"(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]*/\d{7})(?:v\d+)?"
 _NOTE_TAG = "paper-radar:analysis"
+_READING_NOTE_TAG = "paper-radar:reading-note"
 _PDF_TAG = "paper-radar:pdf"
 _ARXIV_HOSTS = {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}
 
@@ -290,7 +291,8 @@ class ZoteroClient:
 
     def sync_paper(
         self, paper: Paper, *, apply: bool = False, tags: tuple[str, ...] = (),
-        classification: str = "", note: str = "",
+        classification: str = "", note: str = "", reading_note: str = "",
+        refresh_affiliations: bool = False,
     ) -> ZoteroResult:
         """Check the live library and optionally write the proposed changes for one paper."""
         result = ZoteroResult("preview")
@@ -351,6 +353,25 @@ class ZoteroClient:
                 data.get("itemType") == "note" and _has_tag(data, _NOTE_TAG)
                 for _, _, data in child_data
             )
+            reading_note = reading_note.strip()
+            reading_note_update = None
+            for key, row_version, data in child_data:
+                if (
+                    data.get("itemType") == "note"
+                    and _has_tag(data, _READING_NOTE_TAG)
+                    and isinstance(data.get("note"), str)
+                ):
+                    if reading_note_update is not None:
+                        raise ZoteroError("Multiple reading notes require manual review")
+                    reading_note_update = (key, row_version, data)
+            create_reading_note = reading_note and reading_note_update is None
+            reading_note_changed = False
+            if reading_note and reading_note_update is not None and refresh_affiliations:
+                key, row_version, data = reading_note_update
+                html = _refresh_affiliation_html(data["note"], reading_note)
+                if html is not None:
+                    reading_note_update = (key, row_version, {**data, "note": html})
+                    reading_note_changed = True
             pdf_target = None  # (key, version, needs_link_mode_conversion)
             if pdf == "pending":
                 # Compare normalized URLs so a stored http attachment still matches
@@ -384,6 +405,10 @@ class ZoteroClient:
                 actions.append("update_parent" if exact else "create_parent")
             if create_note:
                 actions.append("create_note")
+            if create_reading_note:
+                actions.append("create_reading_note")
+            elif reading_note_changed:
+                actions.append("refresh_reading_note_affiliations")
             if pdf == "pending":
                 actions.append(f"{self.config.pdf_mode}_pdf")
             result = replace(result, actions=tuple(actions), pdf=pdf)
@@ -397,6 +422,18 @@ class ZoteroClient:
                     "itemType": "note", "parentItem": result.item_key,
                     "note": "<p>" + escape(note.strip()).replace("\n", "<br>") + "</p>",
                     "tags": [{"tag": _NOTE_TAG}],
+                }, version)
+            if create_reading_note:
+                _, version = self._write({
+                    "itemType": "note", "parentItem": result.item_key,
+                    "note": _reading_note_html(reading_note),
+                    "tags": [{"tag": _READING_NOTE_TAG}],
+                }, version)
+            elif "refresh_reading_note_affiliations" in actions:
+                key, row_version, data = reading_note_update
+                _, version = self._write({
+                    "key": key, "version": row_version,
+                    "note": data["note"],
                 }, version)
             if pdf == "pending":
                 pdf = self._attach(paper.pdf_url, result.item_key, pdf_target, version)
@@ -502,6 +539,79 @@ class ZoteroClient:
         if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
             raise ZoteroError("Download did not contain a complete PDF")
         return bytes(data)
+
+
+_AFFILIATION_HEADING = "作者单位统计"
+_AFFILIATION_END = "作者与单位"
+
+
+def _refresh_affiliation_html(existing: str, generated: str) -> str | None:
+    """Insert affiliations into legacy notes without replacing any existing section.
+
+    Existing affiliation sections may contain manual edits, so they are never
+    replaced. The only metadata correction is the old ambiguous DOI placeholder;
+    it is changed only when the source now supplies a DOI.
+    """
+    if "作者单位统计" in existing or "作者与单位" in existing:
+        return None
+    start = generated.find("## " + _AFFILIATION_HEADING + "\n")
+    end = generated.find("### " + _AFFILIATION_END + "\n")
+    if start < 0 or end < 0:
+        return None
+    section_end = generated.find("\n## ", end + 1)
+    section = generated[start:section_end if section_end >= 0 else len(generated)]
+    html = _reading_note_html(section)
+    insert_at = existing.find("<h2>")
+    if insert_at < 0:
+        return None
+    updated = existing[:insert_at] + html + "\n" + existing[insert_at:]
+    doi = re.search(r"(?m)^- DOI：(.+)$", generated)
+    if doi is not None:
+        updated = updated.replace(
+            "<li>DOI：摘要未说明</li>", "<li>DOI：" + escape(doi.group(1)) + "</li>",
+        )
+    return updated if updated != existing else None
+
+
+def _reading_note_html(markdown: str) -> str:
+    """Render the note's simple Markdown as escaped Zotero note HTML."""
+    blocks = []
+    paragraph = []
+    items = []
+
+    def flush_paragraph():
+        if paragraph:
+            blocks.append("<p>" + "<br>".join(escape(line) for line in paragraph) + "</p>")
+            paragraph.clear()
+
+    def flush_items():
+        if items:
+            blocks.append("<ul>" + "".join(f"<li>{escape(item)}</li>" for item in items) + "</ul>")
+            items.clear()
+
+    for raw in markdown.splitlines():
+        line = raw.strip()
+        if line.startswith("- "):
+            flush_paragraph()
+            items.append(line[2:].strip())
+            continue
+        flush_items()
+        if not line:
+            flush_paragraph()
+        elif line.startswith("#"):
+            flush_paragraph()
+            level = min(len(line) - len(line.lstrip("#")), 6)
+            text = line[level:].strip()
+            if text:
+                blocks.append(f"<h{level}>{escape(text)}</h{level}>")
+        elif line.startswith(">"):
+            flush_paragraph()
+            blocks.append("<blockquote>" + escape(line[1:].strip()) + "</blockquote>")
+        else:
+            paragraph.append(line)
+    flush_items()
+    flush_paragraph()
+    return "\n".join(blocks) or "<p></p>"
 
 
 def _bibliographic(row):

@@ -14,8 +14,8 @@
 | 决策依据 | 说明综合分如何算出、哪个维度主导、落在哪一档 |
 | 库感知评分 | 可选附带本地文库摘要，判断是延续已有方向还是开新方向；默认关闭 |
 | JSON 与中文简报 | 离线可运行，保留未评分候选与处理错误 |
-| AI Markdown 笔记 | 每篇独立笔记：研究问题、方法、发现、贡献、局限与可借鉴点；仅基于摘要，不读取 PDF |
-| Zotero | 默认预览；显式执行才写入，含父条目、标签、分析笔记与 PDF 附件 |
+| AI Markdown 笔记 | 每篇独立笔记：研究问题、方法、发现、贡献、局限与可借鉴点；仅基于摘要，不读取 PDF；启用 Zotero 同步时可随论文入库 |
+| Zotero | 默认预览；显式执行才写入，含父条目、标签、分析笔记、AI 阅读子笔记与 PDF 附件 |
 | PDF | 默认创建链接附件；文件存储模式目前限定直接 arXiv PDF |
 | 环境自检 | `radar doctor` 一次检查代理、各数据源、Zotero 与模型服务 |
 
@@ -68,6 +68,12 @@ uv run --no-project radar run --score --zotero --apply
 
 # 为每篇论文生成结构化中文 Markdown 阅读笔记（不读取 PDF）
 uv run --no-project radar run --notes --apply
+
+# 入库时同时创建 Zotero AI 阅读子笔记，并保存本地 Markdown
+uv run --no-project radar run --score --notes --zotero --apply
+
+# 可选：读取 PDF 首页，为阅读笔记补充作者单位统计（会把首页文本发送给模型）
+uv run --no-project radar run --score --notes --affiliations --zotero --apply
 ```
 
 数据源包括 arXiv、OpenAlex、Crossref 和 DOAJ，可按需组合启用，跨源按 DOI 与 arXiv ID 去重。arXiv 高频访问可能返回 403，此时其他来源照常工作。

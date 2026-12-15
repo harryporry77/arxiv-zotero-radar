@@ -4,7 +4,7 @@
 
 ```text
 radar [--config TOML] fetch [--offline XML]
-radar [--config TOML] run [--offline XML] [--score] [--notes] [--zotero] [--apply] [--library-context]
+radar [--config TOML] run [--offline XML] [--score] [--notes] [--affiliations] [--zotero] [--apply] [--library-context]
 radar [--config TOML] doctor
 ```
 
@@ -40,6 +40,7 @@ radar --config config.local.toml run --score --zotero --apply
 | `[llm]` | `base_url`、`model`（示例 `ecnu-max`）、`api_key_env`（默认 `ECNU_API_KEY`）。`provider` 保留为兼容字段。端点须支持 `POST /chat/completions`。 |
 | `[scoring]` | `focus`、`transferable_weight`（默认 0.8）、`novelty_floor`（默认 0.5）、`enabled`、`timeout`（默认 60 秒）、`retries`、`retry_backoff`、`max_retry_delay`、`temperature`（默认不发送）、`samples`（默认 1，最多 5）、`decision_margin`（默认 0.5）、`min_interval`（默认 0，最多 300 秒）、`use_library_context`（默认 false）、`backend`（`chat` 或 `decision`）、`note_threshold`（默认 8）、`review_threshold`（默认 6）、`brief_threshold`（默认 4）。调用模型仍需要 `--score`。 |
 | `[notes]` | `enabled`（默认 false）、`output_dir`（默认 `notes`）、`timeout`（默认 90 秒）、`retries`、`retry_backoff`、`max_retry_delay`、`min_interval`、`max_notes`（0 表示不限）。 |
+| `[affiliations]` | `enabled`（默认 false）、`timeout`（默认 60 秒，上限 180）、`max_pdf_bytes`（默认 25 MiB，上限 100 MiB）、`first_page_only`（默认 true）。 |
 | `[zotero]` | `base_url`（默认 `http://127.0.0.1:23119`）、`library`（默认 `users/0`，也可使用 `groups/<ID>`）、可选 `collection_key`、`pdf_mode`（`link`、`store`、`skip`）、`timeout`、`max_pdf_bytes`。 |
 
 OpenAlex 和 Crossref 的发布日期包含两端，接受 TOML 日期或带引号的 `YYYY-MM-DD`。省略任一端代表该方向不限日期。OpenAlex 密钥环境变量默认 `OPENALEX_API_KEY`。匿名访问有有限配额，当前客户端在匿名模式下只处理单页，`max_results` 应小于或等于 `page_size`。Crossref 联系邮箱可写在私有配置中。[OpenAlex 认证说明](https://help.openalex.org/api/authentication/)
@@ -85,9 +86,17 @@ focus = "金属材料疲劳与裂纹扩展，优先考虑可验证的寿命预�
 
 `radar run --notes` 为每篇有摘要的论文生成独立 Markdown 文件，默认保存到 `data/notes/`。笔记包含一句话概括、研究问题、方法、主要发现、贡献、局限与证据边界、可借鉴点、待思考与追问，以及原始摘要和来源链接。可与 `--score`、`--zotero` 同时使用。
 
+同时使用 `--notes --zotero --apply` 时，达到入库档位的论文会附带一篇 Zotero 子笔记，使用 `paper-radar:reading-note` 标签。Zotero 中保留标题、列表和引用等基本结构；本地 Markdown 文件仍会保存。已有 `paper-radar:analysis` 评分分析笔记与阅读笔记相互独立，不会互相覆盖。重跑按标签识别已有阅读笔记，不会重复创建。加上 `--affiliations` 时，旧版笔记若没有单位章节，会补入新生成的单位统计；已有单位统计和笔记正文不覆盖，供人工核对后自行更新。
+
 笔记只发送标题、摘要、作者、日期、标识和分类给已配置的模型服务，**不读取或发送 PDF、Zotero 摘要正文与附件**。提示词要求不得编造摘要未提供的实验细节，并在证据不足时标为“摘要未说明”。AI 笔记可能有误，引用前应核对原文。
 
 成功笔记会写入 `data/note-cache/` 以便 `--apply` 重跑复用；失败不会缓存，也不会阻止简报或 Zotero 同步，但本轮返回非零退出码。可用 `notes.max_notes` 限制每轮调用量，`notes.output_dir` 更改输出目录。`--notes` 与 `notes.enabled = true` 均可开启，是否开启也计入工作流状态作用域。
+
+### 作者单位统计（可选）
+
+`radar run --affiliations` 会为缺少单位的论文读取首页 PDF，并把首页文本与作者名单发送给已配置的模型服务，提取结果写入 JSON 报告、阅读笔记和 Zotero 阅读子笔记。正文仍只依据摘要；单位统计单独标明证据来源。`[affiliations] enabled = true` 也可开启。该功能需要 `pypdf` 和模型密钥。
+
+提示词只接受首页明确出现的公司、实验室或院校单位，不根据版权声明、邮箱域名或常识猜测；PDF 无法读取时仅在标题与作者顺序都精确匹配的情况下尝试 OpenAlex。单位可能遗漏或识别有误，引用前应核对原文。成功结果保存在 `data/affiliation-cache/`，只有 `--apply` 才写入缓存；单篇失败会记录错误，不阻止其他论文。
 
 ### 评分后端
 
@@ -243,8 +252,8 @@ radar [--config TOML] zotero-auth [--timeout 120]
 ## Python 接口与验证
 
 - `paper_radar.config.load_config(path=None)` 加载配置和各模块适配器配置。环境密钥在主动调用阶段解析。
-- `paper_radar.pipeline.run_pipeline(config, *, offline=None, score=False, notes=False, zotero=False, apply=False, reconsider=False)` 执行一次工作流并返回报告路径、候选数、错误和待处理数。
-- `paper_radar.pipeline.workflow_state(config, *, offline, score, zotero_server_id="", notes=False)` 返回相同工作流配置对应的 `SeenState`。
+- `paper_radar.pipeline.run_pipeline(config, *, offline=None, score=False, notes=False, zotero=False, apply=False, reconsider=False, affiliations=False)` 执行一次工作流并返回报告路径、候选数、错误和待处理数。
+- `paper_radar.pipeline.workflow_state(config, *, offline, score, zotero_server_id="", notes=False, affiliations=False)` 返回相同工作流配置对应的 `SeenState`。
 - `paper_radar.zotero_auth.authorize(config, *, timeout=120)` 触发 Zotero 官方授权对话框；`save_credential` / `load_credential` 管理私有本地凭据。
 - `paper_radar.pipeline.discover(config, offline=None)` 返回原始候选和按来源归类的错误。
 - `paper_radar.sinks.json_out.write_json(papers, data_dir)` 写出兼容的 `fetch` 产物。 `write_reports(payload, data_dir, *, markdown=None)` 写出唯一运行快照并更新最新入口。可使用 `paper_radar.sinks.markdown_out.render_brief(papers, results)` 从内存数据离线重现候选简报。

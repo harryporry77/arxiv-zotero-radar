@@ -32,6 +32,8 @@
 - Add Linux and Windows CI for Python 3.11 and 3.14, with tests, lint, and package installation smoke checks.
 - Add `radar zotero-auth` for official desktop authorization and owner-only persistent credential storage; `run --apply` falls back to the saved local key.
 - Add `radar run --notes` to generate cached, structured Chinese Markdown reading notes per paper from abstracts and metadata only; note failures do not block briefs or Zotero sync.
+- Attach generated reading notes to qualifying Zotero items with `--notes --zotero --apply`, tagged `paper-radar:reading-note`; reruns do not duplicate them.
+- Add optional `run --affiliations` enrichment from PDF first pages with strict author matching, metadata fallback, and author/institution counts in reports and reading notes; legacy Zotero notes gain a missing affiliation section without replacing existing sections.
 
 ## 0.1.0 development baseline
 
